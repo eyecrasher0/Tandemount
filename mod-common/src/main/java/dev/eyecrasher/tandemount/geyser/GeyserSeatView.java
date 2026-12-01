@@ -65,7 +65,13 @@ public final class GeyserSeatView {
 
     public void clear() { paired.clear(); }
 
-    public void forget(int seat) { paired.remove(seat); }
+    public void close() throws ReflectiveOperationException {
+        List<Object> result = new ArrayList<>();
+        try {
+            retireAll(result);
+            if (!result.isEmpty()) sink.write(result);
+        } finally { clear(); }
+    }
 
     public void move(Seat seat, Position at) {
         Pairing actor = paired.get(seat.id), rider = playerPairing(seat.rider);
@@ -99,8 +105,8 @@ public final class GeyserSeatView {
 
     private void project(Object packet, List<Object> result) throws ReflectiveOperationException {
         if (packets.isRespawn(packet)) {
-            for (Pairing actor : paired.values()) retire(actor, true, result);
-            paired.clear();
+            retireAll(result);
+            clear();
         }
         List<Integer> removed = packets.removedEntities(packet);
         if (!removed.isEmpty()) {
@@ -117,11 +123,27 @@ public final class GeyserSeatView {
             }
             if (packets.isPlayerSpawn(packet)) paired.put(spawned, new Pairing(null));
         }
-        if (helpers.containsKey(packets.nativePoseEntity(packet))) return;
+        int pose = packets.nativePoseEntity(packet);
+        Seat helper = helpers.get(pose);
+        if (packets.isPositionCorrection(packet)) {
+            Seat seat = helper == null ? horses.get(pose) : helper;
+            if (seat != null && (pose == seat.id || pose == seat.horse)) {
+                Pairing actor = paired.get(seat.id);
+                if (actor != null && actor.seat == seat && playerPairing(seat.rider) != null) {
+                    Position at = actor.position;
+                    if (at != null) result.add(packets.absoluteMovement(seat.id, at));
+                }
+            }
+        }
+        if (helper != null) return;
         int vehicle = packets.mountVehicle(packet);
         if (helpers.containsKey(vehicle)) return;
         Seat horse = horses.get(vehicle);
         result.add(horse == null ? packet : packets.hidePassenger(packet, vehicle, horse.helpers[0]));
+    }
+
+    private void retireAll(List<Object> result) throws ReflectiveOperationException {
+        for (Pairing actor : paired.values()) retire(actor, true, result);
     }
 
     private void retire(Pairing actor, boolean removeActor, List<Object> result) throws ReflectiveOperationException {

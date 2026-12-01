@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import struct
+import subprocess
 import sys
 import tomllib
 import zipfile
@@ -14,6 +15,7 @@ import zipfile
 from geyser_evidence import valid_hash, verified_geyser
 from native_evidence import REQUIRED_CHECKS, normalize, unavailable_check
 from project_metadata import artifact_name, geyser_target, release_manifest, release_project, release_targets
+from source_archive import verified_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_PLATFORMS = frozenset({"paper", "spigot", "purpur", "folia"})
@@ -304,10 +306,14 @@ def main():
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
-        manifest = (args.manifest or release_manifest(release_project()["version"])).resolve()
+        manifest_path = (args.manifest or release_manifest(release_project()["version"])).resolve()
+        manifest = json.loads(manifest_path.read_text())
+        source = manifest["source"]
+        verified_archive(ROOT, child(manifest_path.parent, source["file"]), source,
+                         manifest["source_commit"], manifest["release_version"])
         result = audit(ROOT, json.loads((ROOT / "platforms.json").read_text()),
-                       json.loads(manifest.read_text()), args.evidence or manifest.parent / "native")
-    except (OSError, ValueError, KeyError) as error:
+                       manifest, args.evidence or manifest_path.parent / "native")
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         result = {"result": "fail", "errors": [str(error)]}
     rendered = json.dumps(result, indent=2) + "\n"
     if args.output:

@@ -11,6 +11,7 @@ import subprocess
 
 from project_metadata import release_manifest, release_project, release_state
 from release_audit import ROOT, PLUGIN_PLATFORMS, artifact_targets, audit, child, digest, portable_report
+from source_archive import verified_archive
 
 
 def entries_for(manifest):
@@ -65,9 +66,9 @@ def main():
     manifest_sha256 = digest(manifest_file)
     source = manifest["source"]
     archive = child(manifest_file.parent, source["file"])
-    if (manifest["source_commit"] != commit or source["source_commit"] != commit or source["version"] != version
-            or digest(archive) != source["sha256"]):
+    if manifest["source_commit"] != commit:
         raise ValueError("Source archive must match the audited manifest and current commit")
+    source_bytes = verified_archive(ROOT, archive, source, commit, version)
     verification = portable_report(manifest_file, manifest, reports, result)
     verification_bytes = (json.dumps(verification, indent=2) + "\n").encode()
     verification_sha256 = hashlib.sha256(verification_bytes).hexdigest()
@@ -93,7 +94,7 @@ def main():
     tag = "tandemount-" + version
     staged_source = args.dist / archive.name
     if staged_source.resolve() != archive:
-        shutil.copy2(archive, staged_source)
+        staged_source.write_bytes(source_bytes)
     source = {**source, "file": str(staged_source.resolve())}
     published_verification.write_bytes(verification_bytes)
     sums = [f"{entry['sha256']}  binaries/{Path(entry['file']).name}" for entry in entries]

@@ -32,8 +32,9 @@ public final class TandemRuntime {
     public static void geyserJoin(Object connection, Object player) {
         if (!checkedGeyser) {
             checkedGeyser = true;
-            bedrockSeats = GeyserModSeats.open();
-            if (bedrockSeats != null) log("Geyser rear-seat projection enabled.");
+            GeyserModSeats opened = GeyserModSeats.open();
+            synchronized (TandemRuntime.class) { bedrockSeats = opened; }
+            if (opened != null) log("Geyser rear-seat projection enabled.");
         }
         GeyserModSeats adapter = bedrockSeats;
         if (adapter == null) return;
@@ -239,7 +240,12 @@ public final class TandemRuntime {
         for (Ride ride : new ArrayList<Ride>(RIDES.values())) remove(ride);
         SERVERS.remove(server);
         checkedGeyser = false;
-        bedrockSeats = null;
+        GeyserModSeats adapter = bedrockSeats;
+        if (adapter != null) adapter.afterWrites(() -> {
+            synchronized (TandemRuntime.class) {
+                if (bedrockSeats == adapter) bedrockSeats = null;
+            }
+        });
     }
     public static boolean helperTransfer(Object entity, Object transition) {
         if (!isSeat(entity)) return false;

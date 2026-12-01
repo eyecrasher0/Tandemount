@@ -51,17 +51,6 @@ public final class BedrockRideFixture extends JavaPlugin {
                 if (args.length != 1) return false;
                 run(1, () -> move(0));
                 break;
-            case "dismount":
-                if (args.length != 2) return false;
-                Player target;
-                if (args[1].equals("rider")) target = rider;
-                else if (args[1].equals("driver")) target = driver;
-                else return false;
-                run(1, () -> {
-                    target.leaveVehicle();
-                    run(12, this::state);
-                });
-                break;
             case "state":
                 if (args.length != 1) return false;
                 run(1, this::state);
@@ -109,6 +98,8 @@ public final class BedrockRideFixture extends JavaPlugin {
 
     private void move(int count) {
         if (!horse.isValid() || count >= 28) { state(); return; }
+        if (count == 0) state("MOTION_START");
+        if (count == 7 || count == 14 || count == 21) state("CHECKPOINT step=" + count);
         try {
             Object entity = horse.getClass().getMethod("getHandle").invoke(horse);
             Method position = null;
@@ -122,11 +113,13 @@ public final class BedrockRideFixture extends JavaPlugin {
         run(2, () -> move(count + 1));
     }
 
-    private void state() {
+    private void state() { state("PROBE"); }
+
+    private void state(String tag) {
         org.bukkit.entity.Entity seat = rider.getVehicle();
         Location at = horse.getLocation(), passenger = rider.getLocation();
-        getLogger().info(String.format(Locale.ROOT, "PROBE horse=%d driver=%d rider=%d seat=%d horse_xyz=%.5f,%.5f,%.5f rider_name=%s rider_xyz=%.5f,%.5f,%.5f",
-                horse.getEntityId(), driver.getEntityId(), rider.getEntityId(),
+        getLogger().info(String.format(Locale.ROOT, "%s horse=%d driver=%d rider=%d seat=%d horse_xyz=%.5f,%.5f,%.5f rider_name=%s rider_xyz=%.5f,%.5f,%.5f",
+                tag, horse.getEntityId(), driver.getEntityId(), rider.getEntityId(),
                 seat == null ? -1 : seat.getEntityId(), at.getX(), at.getY(), at.getZ(),
                 rider.getName(), passenger.getX(), passenger.getY(), passenger.getZ()));
     }

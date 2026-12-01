@@ -25,12 +25,13 @@ def main():
     parser.add_argument('--classpath', action='append', type=Path, default=[],
                         help='Additional upstream API dependency JAR; may be repeated')
     parser.add_argument('--java-home', type=Path, default=Path(JAVA_HOME) if JAVA_HOME else None)
-    parser.add_argument('--minecraft', help='Bind a release artifact to this exact Minecraft target')
-    parser.add_argument('--all', action='store_true', help='Build all exact plugin Minecraft targets from platforms.json')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--minecraft', action='append', help='Build an exact Minecraft target. May be repeated.')
+    selection.add_argument('--all', action='store_true', help='Build all exact plugin Minecraft targets from platforms.json')
     parser.add_argument('--output', type=Path, default=ROOT / '.agents/plugin-build')
     args = parser.parse_args()
     matrix = json.loads((ROOT / 'platforms.json').read_text())
-    targets = [args.minecraft]
+    targets = list(dict.fromkeys(args.minecraft or [None]))
     if args.all:
         targets = [t['minecraft'] for t in matrix['targets']
                    if any(t['platforms'].get(platform, {}).get('available') for platform in PLUGIN_PLATFORMS)]
@@ -112,7 +113,7 @@ def main():
                   'main: dev.eyecrasher.tandemount.fixture.BedrockRideFixture\nfolia-supported: true\n'
                   'api-version: "1.20"\ndepend: [Tandemount]\ncommands:\n  tmgeyser:\n'
                   '    description: Disposable Geyser test controller\n')
-    record = {'schema': 1, 'minecraft': args.minecraft or ('multiple' if args.all else '1.12.2'),
+    record = {'schema': 1, 'minecraft': 'multiple' if len(targets) > 1 else targets[0] or '1.12.2',
               'minecraft_targets': [entry['minecraft'] for entry in artifacts],
               'platform': 'paper', 'kind': 'compile',
               'status': 'passed', 'api': str(api), 'api_sha256': hashlib.sha256(api.read_bytes()).hexdigest(),

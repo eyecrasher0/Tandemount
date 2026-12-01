@@ -9,26 +9,29 @@ import zipfile
 from source_archive import export
 
 
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], stderr=subprocess.PIPE)
+
+
+def commit(root):
+    git(root, "-c", "user.name=Tandemount Tests", "-c", "user.email=tests@example.invalid",
+        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "Fixture")
+    return git(root, "rev-parse", "HEAD").decode().strip()
+
+
 class SourceArchiveTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.git("init", "--quiet")
+        git(self.root, "init", "--quiet")
         (self.root / "LICENSE").write_text("Fixture license\n")
         (self.root / "README.md").write_text("# Source fixture\n")
         (self.root / "src").mkdir()
         (self.root / "src/file.txt").write_text("Committed fixture output\n")
-        self.git("add", ".")
-        self.commit()
+        git(self.root, "add", ".")
+        commit(self.root)
         self.output = self.root / "out/source.zip"
-
-    def git(self, *args):
-        return subprocess.check_output(["git", "-C", str(self.root), *args], stderr=subprocess.PIPE)
-
-    def commit(self):
-        self.git("-c", "user.name=Tandemount Tests", "-c", "user.email=tests@example.invalid",
-                 "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Fixture")
 
     def test_untracked_material_and_local_edits_do_not_enter_committed_source(self):
         (self.root / "src/file.txt").write_text("Uncommitted work\n")
@@ -48,14 +51,14 @@ class SourceArchiveTest(unittest.TestCase):
     def test_accidentally_tracked_private_material_stops_release(self):
         (self.root / ".agents").mkdir()
         (self.root / ".agents/private.txt").write_text("Private fixture material\n")
-        self.git("add", ".agents/private.txt")
-        self.commit()
+        git(self.root, "add", ".agents/private.txt")
+        commit(self.root)
         with self.assertRaisesRegex(ValueError, "Private/runtime file is tracked"):
             export(self.root, "HEAD", self.output, "1.0.0")
 
     def test_missing_license_stops_release(self):
-        self.git("rm", "LICENSE")
-        self.commit()
+        git(self.root, "rm", "LICENSE")
+        commit(self.root)
         with self.assertRaisesRegex(ValueError, "requires LICENSE"):
             export(self.root, "HEAD", self.output, "1.0.0")
 

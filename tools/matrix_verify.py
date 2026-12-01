@@ -166,11 +166,17 @@ def main():
                and (selected is None or (t["minecraft"], p) in selected)
                and p + "@" + t["minecraft"] not in args.exclude]
     fingerprint = sources(args.mode)
-    if args.mode == "plugins":
-        command = [sys.executable, "tools/plugin-build.py", "--all", "--fixture"]
-        code = run_process(command, output / "build-all.log", env, args.timeout)
+    if args.mode == "plugins" and (targets or not args.release_targets):
+        command = [sys.executable, "tools/plugin-build.py", "--fixture"]
+        if args.release_targets:
+            for version in dict.fromkeys(version for version, _ in targets):
+                command.extend(("--minecraft", version))
+        else:
+            command.append("--all")
+        log = output / "build-all.log"
+        code = run_process(command, log, env, args.timeout)
         if code != 0:
-            raise SystemExit("Plugin build failed; see " + str(output / "build-all.log"))
+            raise SystemExit("Plugin build failed; see " + str(log))
     lock = threading.Lock()
     records = []
 

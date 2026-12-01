@@ -14,12 +14,14 @@ import zipfile
 
 import publication_plan
 import publish_modrinth
+import release_audit
 import test_collect_release
 from geyser_evidence import verified_geyser
 from native_evidence import normalize
 from project_metadata import release_project
-from release_audit import REQUIRED_CHECKS, audit, child, digest
+from release_audit import audit, child, digest
 from resolve_platforms import VERSIONS
+from test_source_archive import commit, git
 
 
 class ReleaseAuditTest(unittest.TestCase):
@@ -62,7 +64,8 @@ class ReleaseAuditTest(unittest.TestCase):
                          "release_version": "1.0.0", "source_commit": "a" * 40, "artifacts": [self.artifact]}
         self.report = {"minecraft": "1.7.10", "platform": "forge", "kind": "native",
                        "artifact_sha256": self.artifact["sha256"], "result": "pass",
-                       "server_version": "Fixture server metadata", "checks": {k: True for k in REQUIRED_CHECKS}}
+                       "server_version": "Fixture server metadata",
+                       "checks": dict.fromkeys(test_collect_release.EXPECTED_JAVA_CHECKS, True)}
         self.save_report()
         self.save_matrix()
 
@@ -240,6 +243,9 @@ class ReleaseAuditTest(unittest.TestCase):
         def probe(phase, seat, **fields):
             return event("PROBE", phase=phase, horse=10, driver=11, rider=12, seat=seat, **fields)
 
+        def checkpoint(step, x, y, z):
+            return event("CHECKPOINT", step=step, horse=10, driver=11, rider=12, seat=13, rider_xyz=[x, y, z])
+
         run = {"minecraft": game, "platform": "paper", "artifact_sha256": sha, "server": self.java["server"],
                "bridge": {"distribution": "geyser-spigot", "transport": "tcp", "version": "2.12.1", "sha256": "b" * 64},
                "via_version": {"version": "5.9.2", "sha256": "c" * 64},
@@ -257,6 +263,16 @@ class ReleaseAuditTest(unittest.TestCase):
             probe("mounted", 13, rider_xyz=[3, 70.8125, 2.5]),
             event("STAND", client="rider", id=110, xyz=[3, 71.1625, 2.5]),
             event("LINK", client="rider", id=110, rider=101, action="mount"),
+            event("MOUNT", client="java", vehicle=10, passengers=[11, 14]),
+            event("MOUNT", client="java", vehicle=15, passengers=[13]),
+            event("MOUNT", client="java", vehicle=14, passengers=[15]),
+            event("MOTION_START", horse=10, driver=11, rider=12, seat=13),
+            event("MOVE", client="rider", id=110, xyz=[4.75, 71.1625, 2.5]),
+            checkpoint(7, 4.75, 70.8125, 2.5),
+            checkpoint(14, 6.5, 70.6875, 2.75),
+            event("MOVE", client="rider", id=110, xyz=[6.5, 71.0375, 2.75]),
+            event("MOVE", client="rider", id=110, xyz=[8.25, 71.1625, 2.5]),
+            checkpoint(21, 8.25, 70.8125, 2.5),
             event("MOVE", client="rider", id=110, xyz=[10, 71.1625, 2.5]),
             probe("moved", 13, rider_xyz=[10, 70.8125, 2.5]),
             session("late"),
@@ -270,7 +286,14 @@ class ReleaseAuditTest(unittest.TestCase):
             event("REMOVE", client="late", id=240),
             probe("dismounted", -1),
         ]}
-        self.geyser = verified_geyser(json.dumps(capture).encode(), self.java, ("geyser-spigot", True))
+        self.geyser = {"schema": 1, "kind": "bedrock-protocol", "result": "pass", "network": "loopback",
+                       **copy.deepcopy(run), "checks": {
+                           "bedrock-interaction-opens-rear-seat": True,
+                           "bedrock-client-receives-seat-and-rider-link": True,
+                           "bedrock-seat-follows-passenger-position": True,
+                           "bedrock-late-observer-receives-seat-and-rider-link": True,
+                           "bedrock-dismount-removes-seat-and-rider-link": True,
+                       }}
         return capture
 
     def save_geyser_candidate(self, capture=None):
@@ -318,14 +341,47 @@ class ReleaseAuditTest(unittest.TestCase):
                 self.save_geyser_candidate({**capture, "events": filtered})
                 self.assert_failed("Geyser capture")
         new_events = copy.deepcopy(capture["events"])
-        next(event for event in new_events if event["kind"] == "MOVE")["xyz"][2] += 0.25
-        self.save_geyser_candidate({**capture, "events": new_events})
-        self.assert_failed("seat following the passenger")
-        new_events = copy.deepcopy(capture["events"])
         late_remove = next(i for i, event in enumerate(new_events) if event["kind"] == "REMOVE" and event["client"] == "late")
         new_events[late_remove - 1], new_events[late_remove] = new_events[late_remove], new_events[late_remove - 1]
         self.save_geyser_candidate({**capture, "events": new_events})
         self.assert_failed("missing an ordered REMOVE event")
+
+    def test_java_mount_uses_the_final_graph_before_motion(self):
+        capture = self.geyser_candidate()
+        events = capture["events"]
+        root = next(i for i, event in enumerate(events) if event.get("passengers") == [11, 14])
+        motion = next(i for i, event in enumerate(events) if event["kind"] == "MOTION_START")
+        rejected = {
+            "detached seat": events[:root] + events[root + 1:],
+            "driver out of first slot": events[:root] + [{**events[root], "passengers": [14, 11]}] + events[root + 1:],
+            "stale horse mount": events[:motion] + [{**events[root], "passengers": [11]}] + events[motion:],
+            "horse has a parent": events[:motion] + [{**events[root], "vehicle": 16, "passengers": [10]}] + events[motion:],
+            "late helper edge": events[:motion - 1] + [events[motion], events[motion - 1]] + events[motion + 1:],
+        }
+        for scenario, bad in rejected.items():
+            with self.subTest(scenario=scenario):
+                self.save_geyser_candidate({**capture, "events": bad})
+                self.assert_failed("native Java horse-root attachment with the driver first")
+
+    def test_final_jump_or_late_playback_cannot_prove_intermediate_movement(self):
+        capture = self.geyser_candidate()
+        events = capture["events"]
+        moves = [event for event in events if event["kind"] == "MOVE"]
+        jump = [event for event in events if event not in moves[:-1]]
+        finish = next(i for i, event in enumerate(jump) if event.get("phase") == "moved")
+        self.save_geyser_candidate({**capture, "events": jump})
+        self.assert_failed("following the passenger at each checkpoint")
+        self.save_geyser_candidate({**capture, "events": jump[:finish - 1] + moves + jump[finish:]})
+        self.assert_failed("following the passenger at each checkpoint")
+        different_actor = [{**event, "id": 240} if event in moves[:-1] else event for event in events]
+        self.save_geyser_candidate({**capture, "events": different_actor})
+        self.assert_failed("following the passenger at each checkpoint")
+        for axis in range(3):
+            with self.subTest(axis=axis):
+                shifted = copy.deepcopy(events)
+                next(event for event in shifted if event["kind"] == "MOVE")["xyz"][axis] += 0.25
+                self.save_geyser_candidate({**capture, "events": shifted})
+                self.assert_failed("following the passenger at each checkpoint")
 
     def test_geyser_capture_must_match_executed_build_and_viaversion(self):
         capture = self.geyser_candidate()
@@ -369,14 +425,26 @@ class ReleaseAuditTest(unittest.TestCase):
 
     def test_stage_and_publish_bind_the_archive_and_recheck_the_capture(self):
         capture = self.save_geyser_candidate(self.geyser_candidate())
+        (self.root / ".gitignore").write_text("/*.jar\n/*.zip\n/artifacts.json\n/plan.json\n/evidence/\n/dist/\n")
+        (self.root / "README.md").write_text("# Test release source\n")
+        (self.root / "Addon.java").write_text("class Addon {}\n")
+        tracked = {".gitignore", "README.md", "Addon.java", "LICENSE", "platforms.json", "project.json",
+                   "release/project.json"}
+        git(self.root, "init", "--quiet")
+        git(self.root, "add", "--", *sorted(tracked))
+        head = commit(self.root)
+        self.manifest["source_commit"] = head
         archive = self.root / "Tandemount-1.0.1-source.zip"
-        with zipfile.ZipFile(archive, "w") as source:
-            source.writestr("Tandemount-1.0.1/LICENSE", self.license)
-        commit = self.manifest["source_commit"]
-        self.manifest["source"] = {"file": archive.name, "version": "1.0.1", "sha256": digest(archive),
-                                   "source_commit": commit}
         manifest = self.root / "artifacts.json"
-        manifest.write_text(json.dumps(self.manifest))
+        prefix = "Tandemount-1.0.1/"
+        complete = git(self.root, "archive", "--format=zip", "--prefix=" + prefix, "HEAD")
+
+        def write_candidate(raw):
+            archive.write_bytes(raw)
+            self.manifest["source"] = {"file": archive.name, "version": "1.0.1", "sha256": digest(archive),
+                                       "source_commit": head, "files": len(tracked)}
+            manifest.write_text(json.dumps(self.manifest))
+
         dist = self.root / "dist" / "1.0.1"
         previous = dist.parent / "1.0.0"
         previous.mkdir(parents=True)
@@ -385,18 +453,55 @@ class ReleaseAuditTest(unittest.TestCase):
         args = ["publication_plan.py", "--manifest", str(manifest), "--evidence", str(self.evidence), "--output",
                 str(plan_file), "--dist", str(dist)]
         project = release_project(self.root)
+        incomplete = io.BytesIO()
+        with zipfile.ZipFile(incomplete, "w") as source:
+            source.writestr(prefix + "LICENSE", self.license)
+        write_candidate(incomplete.getvalue())
+        with (patch("release_audit.ROOT", self.root), patch.object(sys, "argv", ["release_audit.py", *args[1:5]]),
+              redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(release_audit.main(), 1)
+            self.assertIn("Source archive inventory differs from the committed tree", json.loads(output.getvalue())["errors"])
         with (patch("publication_plan.ROOT", self.root), patch("publication_plan.release_project", return_value=project),
-              patch.object(sys, "argv", args), patch("publication_plan.subprocess.check_output", side_effect=["", commit]),
-              redirect_stdout(io.StringIO())):
+              patch.object(sys, "argv", args), redirect_stdout(io.StringIO())):
+            with self.assertRaisesRegex(ValueError, "Source archive inventory differs from the committed tree"):
+                publication_plan.main()
+            self.assertFalse(plan_file.exists())
+            write_candidate(complete)
             publication_plan.main()
+        with (patch("release_audit.ROOT", self.root), patch.object(sys, "argv", ["release_audit.py", *args[1:5]]),
+              redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(release_audit.main(), 0)
+            self.assertEqual(json.loads(output.getvalue())["native_verified_targets"], 1)
         plan = json.loads(plan_file.read_bytes())
-        self.assertEqual(Path(plan["source"]["file"]).read_bytes(), archive.read_bytes())
+        staged = Path(plan["source"]["file"])
+        self.assertEqual(staged.read_bytes(), complete)
+        with zipfile.ZipFile(staged) as source:
+            self.assertEqual({name for name in source.namelist() if not name.endswith("/")},
+                             {prefix + path for path in tracked})
+            self.assertEqual(source.read(prefix + "Addon.java"), b"class Addon {}\n")
         self.assertEqual(plan["source"]["sha256"], digest(archive))
         self.assertIn(digest(archive) + "  " + archive.name, (dist / "SHA256SUMS").read_text().splitlines())
         self.assertEqual((previous / "SHA256SUMS").read_text(), "historical checksums")
-        with (patch("publish_modrinth.ROOT", self.root),
-              patch("publish_modrinth.subprocess.check_output", side_effect=[commit, "", commit, ""])):
+        with patch("publish_modrinth.ROOT", self.root):
             self.assertEqual(publish_modrinth.validate_plan(plan, self.matrix, manifest, project), 1)
+            altered = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(complete)) as original, zipfile.ZipFile(altered, "w") as source:
+                for entry in original.infolist():
+                    contents = b"class DifferentAddon {}\n" if entry.filename == prefix + "Addon.java" else original.read(entry)
+                    source.writestr(entry, contents)
+            write_candidate(altered.getvalue())
+            staged.write_bytes(altered.getvalue())
+            verification = Path(plan["verification"])
+            original_report = verification.read_bytes()
+            changed = {**plan, "manifest_sha256": digest(manifest), "source": {**plan["source"], "sha256": digest(staged)}}
+            verification.write_text(json.dumps({**json.loads(original_report), "manifest_sha256": changed["manifest_sha256"],
+                                                "source_archive_sha256": changed["source"]["sha256"]}))
+            changed["verification_sha256"] = digest(verification)
+            with self.assertRaisesRegex(ValueError, "Source archive contents differ from commit"):
+                publish_modrinth.validate_plan(changed, self.matrix, manifest, project)
+            write_candidate(complete)
+            staged.write_bytes(complete)
+            verification.write_bytes(original_report)
             capture.unlink()
             with self.assertRaisesRegex(ValueError, "Release evidence failed re-audit"):
                 publish_modrinth.validate_plan(plan, self.matrix, manifest, project)

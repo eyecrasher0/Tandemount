@@ -1,11 +1,73 @@
-"""Ensure report collection cannot promote missing or failed native behavior."""
+"""Check the release README's named outcomes against native fixture reports.
+
+The inputs model assertions emitted by the Bukkit runtime and the modern native
+and wire probes. A normalizer that drops a required observation must fail here.
+"""
 
 from pathlib import Path
 import tempfile
 import unittest
 
 from legacy_evidence import legacy_fixture_digest
-from native_evidence import FINAL_SETTINGS, MODERN, MOD_ATTACHMENT, PLUGIN, PLUGIN_ATTACHMENT, normalize
+from native_evidence import normalize
+
+
+EXPECTED_JAVA_CHECKS = frozenset({
+    "mount", "driver-control", "third-rider-rejected", "dismount", "cancelled-interaction", "cancelled-dismount",
+    "permissions", "settings", "late-observer", "multiple-rides", "disconnect", "death", "world-change",
+    "teleport", "chunk-unload", "restart-cleanup",
+})
+SETTINGS_EVENTS = (
+    "command-chat-has-color-and-style", "command-chat-has-clickable-adjustments",
+    "command-click-adjustment-applies", "missing-settings-use-owner-defaults",
+    "saved-settings-remain-preserved", "fresh-config-uses-owner-defaults", "reset-restores-owner-defaults",
+)
+MOD_GRAPH_EVENTS = (
+    "server-native-attachment-shares-horse-root", "server-native-horse-keeps-first-driver-control",
+    "vanilla-client-seat-survives-native-ticks", "existing-observer-received-native-attachment-shares-horse-root",
+    "late-observer-received-native-attachment-shares-horse-root", "attachment-has-no-periodic-position-follow-packets",
+)
+MOD_EVENTS = (
+    "native-interaction-opens-second-seat", "second-rider-uses-native-vehicle", "driver-control-vehicle-preserved",
+    "server-accepts-driver-vehicle-movement-during-shared-ride", "third-rider-rejected", "real-client-third-rider-rejected",
+    "rider-dismount-cleans-seat", "driver-dismount-cleans-seat", "consumed-interaction-not-overridden",
+    "loader-native-dismount-veto-observed", "loader-cancelled-dismount-retains-ride",
+    "ordinary-player-admin-denied", "permission-denial-preserves-settings", "height-adjustment-independent",
+    "rear-adjustment-independent", "nonfinite-config-rejected", "admin-settings-saved-immediately",
+    "admin-reload-restores-saved-settings", "late-observer-native-pairing-includes-state",
+    "late-observer-native-seat-passenger-edge", "late-observer-native-horse-driver-edge",
+    "multiple-rides-own-independent-seats", "native-rider-disconnect-cleans-seat",
+    "same-identity-reconnect-uses-new-session", "rider-death-cleans-only-own-ride", "driver-death-cleans-only-own-ride",
+    "native-player-world-change-cleans-own-ride", "native-player-teleport-cleans-own-ride",
+    "unloaded-chunk-cleans-without-force-loading", "unloaded-seat-destination-cleans-without-force-loading",
+    "unloaded-seat-destination-rejects-mount-without-force-loading", "server-stop-cleans-all-active-seats",
+    "restart-has-no-persisted-seat-artifact", "restart-has-no-stale-ride-state",
+) + SETTINGS_EVENTS + MOD_GRAPH_EVENTS
+BUKKIT_GRAPH_EVENTS = (
+    "server-native-attachment-shares-horse-root", "server-native-horse-keeps-first-driver-control",
+    "tmthird-received-native-attachment-shares-horse-root", "tmlate-received-native-attachment-shares-horse-root",
+    "tmthird-attachment-has-no-periodic-position-follow-packets", "tmlate-attachment-has-no-periodic-position-follow-packets",
+)
+BUKKIT_FOLLOWER_EVENTS = (
+    "tmthird-horse-has-only-driver-on-client", "tmlate-horse-has-only-driver-on-client",
+    "tmthird-seat-position-updates-received", "tmlate-seat-position-updates-received",
+)
+BUKKIT_EVENTS = (
+    "ordinary-non-op-passenger-mounted", "native-driver-mounted", "real-client-right-click-mount-persists",
+    "real-client-repeated-click-keeps-ride", "real-client-mounted-movement-keeps-ride",
+    "vanilla-client-seat-survives-native-ticks", "driver-still-controls-original-horse",
+    "server-accepts-driver-vehicle-movement-during-shared-ride", "third-rider-rejected", "passenger-dismount-cleans-seat",
+    "driver-dismount-cleans-seat", "cancelled-final-interaction-does-not-mount", "cancelled-dismount-keeps-ride",
+    "cancelled-driver-dismount-keeps-ride", "non-op-admin-denied", "vertical-independent-step", "rearward-independent-step",
+    "nonfinite-setting-rejected", "active-rider-height", "active-rider-rearward", "late-observer-requires-no-remount",
+    "tmthird-passenger-seat-edge-received", "tmlate-passenger-seat-edge-received", "two-simultaneous-rides-independent",
+    "secondary-removal-preserves-primary-ride", "real-disconnect-cleans-seat", "reconnected-player-can-retry",
+    "passenger-death-cleans-seat", "driver-death-cleans-seat", "horse-death-cleans-seat",
+    "native-passenger-world-change-cleans-seat", "retry-after-native-world-change", "passenger-teleport-cleans-seat",
+    "retry-after-teleport", "native-chunk-unload-after-evacuation", "retry-after-native-chunk-unload",
+    "plugin-disable-cleans-seat", "native-restart-does-not-restore-helper", "active-seat-refuses-native-serialization",
+    "native-saved-world-contains-no-helper-uuid",
+) + SETTINGS_EVENTS
 
 
 class NativeCollectionTest(unittest.TestCase):
@@ -39,13 +101,15 @@ class NativeCollectionTest(unittest.TestCase):
         return {"minecraft": "1.21.1", "platform": "forge", "sha256": "a" * 64,
                 "server": self.server("1.21.1", "forge", sdk="1.21.1-52.1.14"), "native_fixture": True,
                 "bootstrap": "passed", "connected_clients": True, "restart_passed": True,
-                "exit_code": 0, "error": "", "checks": sorted({n for v in [*MODERN.values(), *MOD_ATTACHMENT.values()] for n in v}),
+                "exit_code": 0, "error": "", "checks": list(MOD_EVENTS),
                 "restart_fixture": {"native_fixture": True},
                 "official_client_attachment": self.proof("1.21.1", "a" * 64)}
 
     def test_complete_report_preserves_named_evidence(self):
         report = normalize(self.modern(), "modern")
         self.assertEqual(report["result"], "pass", report)
+        self.assertEqual(report["checks"], dict.fromkeys(EXPECTED_JAVA_CHECKS, True))
+        self.assertEqual({event for group in report["check_evidence"].values() for event in group}, set(MOD_EVENTS))
         self.assertIn("late-observer-native-seat-passenger-edge", report["check_evidence"]["late-observer"])
 
     def test_packet_count_alone_does_not_prove_late_mount_edge(self):
@@ -61,14 +125,14 @@ class NativeCollectionTest(unittest.TestCase):
         self.assertIs(normalize(raw, "modern")["checks"]["world-change"], False)
 
     def test_mod_server_pairing_does_not_prove_received_client_graph_or_lifetime(self):
-        for name in (name for required in MOD_ATTACHMENT.values() for name in required):
+        for name in MOD_GRAPH_EVENTS:
             with self.subTest(assertion=name):
                 raw = self.modern()
                 raw["checks"].remove(name)
                 self.assertEqual(normalize(raw, "modern")["result"], "fail")
 
     def test_mod_numeric_settings_do_not_prove_new_defaults_or_working_click_controls(self):
-        for name in FINAL_SETTINGS:
+        for name in SETTINGS_EVENTS:
             with self.subTest(assertion=name):
                 raw = self.modern()
                 raw["checks"].remove(name)
@@ -228,15 +292,23 @@ class NativeCollectionTest(unittest.TestCase):
 
     def plugin(self, minecraft="26.3"):
         attached = tuple(map(int, minecraft.split("."))) >= (1, 19, 4)
-        required = [*PLUGIN.values(), *PLUGIN_ATTACHMENT.values()] if attached else [
-            *PLUGIN.values(), ("tmthird-horse-has-only-driver-on-client", "tmthird-seat-position-updates-received")]
+        required = BUKKIT_EVENTS + (BUKKIT_GRAPH_EVENTS if attached else BUKKIT_FOLLOWER_EVENTS)
         return {"minecraft": minecraft, "platform": "paper",
                 "server": self.server(minecraft, "paper", build="fixture-build"),
                 "artifact_sha256": "b" * 64, "kind": "native-runtime", "status": "passed",
                 "restart": "passed", "exit_code": 0,
                 "official_client_attachment": self.proof(minecraft, "b" * 64),
                 "assertions": [{"assertion": name, "status": "passed"}
-                               for name in sorted({name for group in required for name in group})]}
+                               for name in required]}
+
+    def test_bukkit_report_keeps_all_native_observations(self):
+        for version, events in (("1.12.2", BUKKIT_FOLLOWER_EVENTS), ("26.3", BUKKIT_GRAPH_EVENTS)):
+            with self.subTest(minecraft=version):
+                report = normalize(self.plugin(version), "plugin")
+                self.assertEqual(report["result"], "pass", report)
+                self.assertEqual(report["checks"], dict.fromkeys(EXPECTED_JAVA_CHECKS, True))
+                self.assertEqual({event for group in report["check_evidence"].values() for event in group},
+                                 set(BUKKIT_EVENTS + events))
 
     def test_server_event_alone_cannot_prove_real_client_mounting(self):
         raw = self.plugin()
@@ -270,8 +342,7 @@ class NativeCollectionTest(unittest.TestCase):
         for version in ("1.19.4", "1.20.4", "1.20.5", "26.3"):
             with self.subTest(minecraft=version):
                 raw = self.plugin(version)
-                missing = {name for required in PLUGIN_ATTACHMENT.values() for name in required}
-                raw["assertions"] = [item for item in raw["assertions"] if item["assertion"] not in missing]
+                raw["assertions"] = [item for item in raw["assertions"] if item["assertion"] not in BUKKIT_GRAPH_EVENTS]
                 report = normalize(raw, "plugin")
                 self.assertEqual(report["result"], "fail")
                 self.assertIn("mount", report["incomplete_checks"])

@@ -40,13 +40,6 @@ public final class GeyserRideFixture {
             } else if (args[0].equals("move") && args.length == 1) {
                 moved = 0;
                 moveAt = tick + 1;
-            } else if (args[0].equals("dismount") && args.length == 2) {
-                Object target;
-                if (args[1].equals("rider")) target = rider;
-                else if (args[1].equals("driver")) target = driver;
-                else throw new IllegalArgumentException("Expected driver or rider");
-                Names.call("entity.dismount", target);
-                reportAt = tick + 12;
             } else if (args[0].equals("state") && args.length == 1) reportAt = tick;
             else throw new IllegalArgumentException("Unknown Geyser fixture command");
         }
@@ -55,19 +48,23 @@ public final class GeyserRideFixture {
             reportAt = tick + 8;
         }
         if (moveAt == tick && moved < 28) {
+            if (moved == 0) state("MOTION_START");
+            if (moved == 7 || moved == 14 || moved == 21) state("CHECKPOINT step=" + moved);
             Names.call("entity.position", horse, 3.5 + ++moved * .25, 70.0, 2.5);
             moveAt = tick + 2;
             if (moved == 28) reportAt = tick + 3;
         }
-        if (reportAt == tick) {
-            Object seat = TandemRuntime.seatFor(horse);
-            System.out.printf(Locale.ROOT, "PROBE horse=%d driver=%d rider=%d seat=%d horse_xyz=%.5f,%.5f,%.5f rider_name=%s rider_xyz=%.5f,%.5f,%.5f%n",
-                    (Integer) Names.call("entity.id", horse), (Integer) Names.call("entity.id", driver),
-                    (Integer) Names.call("entity.id", rider), seat == null ? -1 : (Integer) Names.call("entity.id", seat),
-                    (Double) Names.call("entity.x", horse), (Double) Names.call("entity.y", horse),
-                    (Double) Names.call("entity.z", horse), rider.getClass().getMethod("getScoreboardName").invoke(rider),
-                    (Double) Names.call("entity.x", rider), (Double) Names.call("entity.y", rider),
-                    (Double) Names.call("entity.z", rider));
-        }
+        if (reportAt == tick) state("PROBE");
+    }
+
+    private static void state(String tag) throws Exception {
+        Object seat = TandemRuntime.seatFor(horse);
+        System.out.printf(Locale.ROOT, "%s horse=%d driver=%d rider=%d seat=%d horse_xyz=%.5f,%.5f,%.5f rider_name=%s rider_xyz=%.5f,%.5f,%.5f%n",
+                tag, (Integer) Names.call("entity.id", horse), (Integer) Names.call("entity.id", driver),
+                (Integer) Names.call("entity.id", rider), seat == null ? -1 : (Integer) Names.call("entity.id", seat),
+                (Double) Names.call("entity.x", horse), (Double) Names.call("entity.y", horse),
+                (Double) Names.call("entity.z", horse), rider.getClass().getMethod("getScoreboardName").invoke(rider),
+                (Double) Names.call("entity.x", rider), (Double) Names.call("entity.y", rider),
+                (Double) Names.call("entity.z", rider));
     }
 }

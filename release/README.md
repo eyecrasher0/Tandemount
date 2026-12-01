@@ -28,9 +28,9 @@ python3 tools/collect_release.py
 python3 tools/release_audit.py
 ```
 
-The audit verifies the artifact and metadata contracts, evidence hashes and
-coverage. The native runners supply behavioral evidence; the audit does not
-replace those runners or a review of their tests.
+The audit verifies the archive against its exact Git commit and checks the
+artifact metadata, evidence hashes, and coverage. The native runners supply
+the behavioral evidence examined by the audit.
 
 If a target-specific build change leaves another target's rebuilt JAR byte for
 byte identical, the matrix may retain that exact artifact's earlier native
@@ -113,8 +113,6 @@ rider's recorded position. Join a late Bedrock observer after the movement
 checkpoint and verify it receives the same seat and link. Capture link
 removal and then seat removal on both Bedrock connections after the rider
 sends ordinary dismount input.
-The fixture's `dismount driver` and `dismount rider` controls are available
-for setup and cleanup.
 
 Write the packet probe's capture JSON to
 `.agents/release/1.0.1/geyser/<platform>-<minecraft>.json` or pass its directory
@@ -141,6 +139,8 @@ without ports and positions are arrays of three block coordinates.
 | `START` | `geyser_version`, `via_version` (null when absent), `java_bind`, `bedrock_bind` |
 | `SESSION` | `client`, `transport`, `peer` and `java_peer` for TCP sessions |
 | `PROBE` | `phase` (`ready`, `mounted`, `moved`, or `dismounted`) and native `horse`, `driver`, `rider`, and `seat` IDs. Include `rider_name` in the ready probe and `rider_xyz` in the mounted and moved probes. |
+| `MOTION_START` | Native `horse`, `driver`, `rider`, and `seat` IDs logged before the first movement step |
+| `CHECKPOINT` | The same native IDs, integer `step` (7, 14, or 21), and `rider_xyz` logged after the owner tick has positioned the rider |
 | `MOUNT` | `client: "java"`, native `vehicle` and `passengers` IDs from received packets |
 | `SELF`, `HORSE`, `CLICK` | `client: "rider"`, Bedrock `id` for self, received horse, or outgoing target respectively |
 | `PLAYER` | `client: "late"`, received player `id` and `name` |
@@ -149,11 +149,19 @@ without ports and positions are arrays of three block coordinates.
 | `DISMOUNT`, `REMOVE` | Outgoing rider dismount and received actor removal. Record `client` for both and the removed actor `id` for `REMOVE`. |
 
 Wait for the Java driver mount, the ready probe, and the Bedrock horse actor
-before clicking. Record the Java rear-seat mount, the mounted probe, and the
-Bedrock link before moving. Keep the native rider's final position and a
-matching received seat position before joining the late observer. The test
-allows 1/16 block of position error on each axis. The Interaction actor is
-0.35 blocks above the native rider's feet for Geyser's seat offset.
+before clicking. Record all Java mount packets between the click and
+`MOTION_START`, plus the mounted probe and Bedrock link. The final Java
+graph in this window must connect the horse to the rider through the native
+helpers and seat, with the driver in the horse's first passenger slot. Rows
+for different vehicles can arrive in any order.
+
+Keep the intermediate checkpoints and the final `moved` probe after step
+28. Each must match a later-in-sequence position packet for the same Bedrock
+actor. The matching packet must arrive between the preceding and following
+native checkpoints, using `MOTION_START` as the first boundary and the late
+session as the last. The test allows 1/16 block of position error on each
+axis. The Interaction actor is 0.35 blocks above the native rider's feet
+for Geyser's seat offset.
 
 The collector retains each capture by SHA-256 in the candidate's private
 `native/raw` directory. The audit derives Java and Bedrock checks from those

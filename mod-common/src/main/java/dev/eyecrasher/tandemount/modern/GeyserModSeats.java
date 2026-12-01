@@ -77,13 +77,17 @@ final class GeyserModSeats {
     void remove(Ride ride) throws Exception {
         Seat seat = helpers.get(id(ride.seat));
         if (seat == null) return;
+        afterWrites(() -> {
+            for (int helper : seat.helpers) helpers.remove(helper, seat);
+            horses.remove(seat.horse, seat);
+        });
+    }
+
+    void afterWrites(Runnable finished) {
         List<Viewer> active = new ArrayList<Viewer>(viewers.values());
         AtomicInteger pending = new AtomicInteger(active.size() + 1);
         Runnable retired = () -> {
-            if (pending.decrementAndGet() != 0) return;
-            for (int helper : seat.helpers) helpers.remove(helper, seat);
-            horses.remove(seat.horse, seat);
-            for (Viewer viewer : viewers.values()) viewer.view.forget(seat.id);
+            if (pending.decrementAndGet() == 0) finished.run();
         };
         for (Viewer viewer : active) try { viewer.loop.execute(retired); }
         catch (RuntimeException disconnected) { retired.run(); }

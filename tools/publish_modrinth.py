@@ -17,6 +17,7 @@ import uuid
 
 from project_metadata import release_manifest, release_project, release_state, release_targets
 from release_audit import audit, portable_report
+from source_archive import verified_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 V2 = "https://api.modrinth.com/v2"
@@ -107,22 +108,24 @@ def validate_plan(plan, matrix, manifest_path, project):
         raise ValueError("Commit all source changes before publishing")
     if plan["tag"] != "tandemount-" + project["version"]:
         raise ValueError("Publication plan tag does not match the project version")
-    archive = Path(plan["source"]["file"])
+    source = plan["source"]
+    manifest = json.loads(manifest_path.read_bytes())
+    if manifest["source_commit"] != source_commit or any(
+            source.get(key) != manifest["source"].get(key) for key in ("source_commit", "version", "sha256", "files")):
+        raise ValueError("Staged source archive differs from the release manifest")
+    verified_archive(ROOT, Path(source["file"]), source, source_commit, project["version"])
     verification_path = Path(plan["verification"])
-    if digest(archive, "sha256") != plan["source"]["sha256"]:
-        raise ValueError("Staged source archive SHA-256 mismatch")
     verification_bytes = verification_path.read_bytes()
     if hashlib.sha256(verification_bytes).hexdigest() != plan["verification_sha256"]:
         raise ValueError("Staged verification report SHA-256 mismatch")
     verification = json.loads(verification_bytes)
     if (verification.get("result") != "pass" or verification.get("source_commit") != source_commit
             or verification.get("manifest_sha256") != plan["manifest_sha256"]
-            or verification.get("source_archive_sha256") != plan["source"]["sha256"]):
+            or verification.get("source_archive_sha256") != source["sha256"]):
         raise ValueError("Verification report must pass for the planned source and manifest")
     if project["version"] in project.get("geyser_targets", {}):
         if "evidence" not in plan:
             raise ValueError("Missing raw Geyser evidence directory")
-        manifest = json.loads(manifest_path.read_bytes())
         reports = []
         result = audit(ROOT, matrix, manifest, Path(plan["evidence"]), reports)
         if result["result"] != "pass":

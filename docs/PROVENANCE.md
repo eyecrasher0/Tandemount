@@ -10,11 +10,12 @@ Geyser displays a zero-size Interaction as an invisible armor stand.
 The projection keeps the native seat's entity ID and corrects the
 vertical offset of that translated actor.
 
-Both adapters resolve the physical Netty channels through their pipelines and
-compare endpoints in both directions. This also applies to in-process
-connections, where the Geyser wrapper exposes a virtual remote address to
+Both adapters compare the active physical Netty channels' endpoints in both
+directions. For in-process connections they read `ChannelWrapper.source`, the
+underlying channel, because Geyser exposes a virtual remote address to
 Minecraft. Geyser uses MCProtocolLib 26.3-4 for both transports.
 [Geyser channel wrapper](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/network/java/ChannelWrapper.java) ·
+[Geyser local channel pipeline](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/network/java/LocalChannelWrapper.java) ·
 [Geyser session](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/session/GeyserSession.java) ·
 [MCProtocolLib 26.3-4 sources](https://repo.opencollab.dev/maven-releases/org/geysermc/mcprotocollib/protocol/26.3-4/protocol-26.3-4-sources.jar)
 

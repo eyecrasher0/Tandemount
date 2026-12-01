@@ -104,21 +104,24 @@ public final class GeyserSeatPackets {
     }
 
     Object movement(int id, Position previous, Position at) throws ReflectiveOperationException {
-        if (sync != null) {
-            Object xyz = vector.newInstance(at.x, at.y + HEIGHT, at.z);
-            if (positionPath != null) return sync.newInstance(id, positionPath.invoke(null, xyz), 0f, 0f, false);
-            return sync.newInstance(id, position.newInstance(xyz, zeroMotion, 0f, 0f), false);
-        }
+        if (sync != null) return absoluteMovement(id, at);
         long dx = quantize(at.x) - quantize(previous.x);
         long dy = quantize(at.y + HEIGHT) - quantize(previous.y + HEIGHT);
         long dz = quantize(at.z) - quantize(previous.z);
         if (fitsDelta(dx) && fitsDelta(dy) && fitsDelta(dz))
             return relative.newInstance(id, (short) dx, (short) dy, (short) dz, false);
-        return absoluteTeleport(id, at);
+        return absoluteMovement(id, at);
     }
 
     private static long quantize(double coordinate) { return Math.round(coordinate * 4096); }
     private static boolean fitsDelta(long distance) { return distance >= Short.MIN_VALUE && distance <= Short.MAX_VALUE; }
+
+    Object absoluteMovement(int id, Position at) throws ReflectiveOperationException {
+        if (sync == null) return absoluteTeleport(id, at);
+        Object xyz = vector.newInstance(at.x, at.y + HEIGHT, at.z);
+        if (positionPath != null) return sync.newInstance(id, positionPath.invoke(null, xyz), 0f, 0f, false);
+        return sync.newInstance(id, position.newInstance(xyz, zeroMotion, 0f, 0f), false);
+    }
 
     private Object absoluteTeleport(int id, Position at) throws ReflectiveOperationException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -159,6 +162,10 @@ public final class GeyserSeatPackets {
     }
 
     public Object bundle(List<Object> packets) throws ReflectiveOperationException { return bundle.newInstance(packets); }
+
+    boolean isPositionCorrection(Object packet) {
+        return packet.getClass() == teleportType || packet.getClass() == syncType;
+    }
 
     int nativePoseEntity(Object packet) throws IllegalAccessException {
         Class<?> type = packet.getClass();

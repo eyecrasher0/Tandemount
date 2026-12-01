@@ -13,6 +13,7 @@ import urllib.error
 
 import publish_modrinth
 from project_metadata import release_project, release_targets
+from test_source_archive import commit, git
 
 
 class ModrinthPublishTests(unittest.TestCase):
@@ -142,35 +143,46 @@ class ModrinthPublishTests(unittest.TestCase):
     def test_plan_verifies_staged_source_and_exact_native_report(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
+            git(directory, "init", "--quiet")
+            (directory / ".gitignore").write_text("/*.zip\n/*.jar\n/artifacts.json\n/verification.json\n")
+            (directory / "LICENSE").write_text("Fixture license\n")
+            (directory / "README.md").write_text("# Fixture source\n")
+            git(directory, "add", "--", ".gitignore", "LICENSE", "README.md")
+            head = commit(directory)
             archive = directory / "Tandemount-1.0.0-source.zip"
-            archive.write_bytes(b"source archive for this commit")
+            archived = git(directory, "archive", "--format=zip", "--prefix=Tandemount-1.0.0/", "HEAD")
+            archive.write_bytes(archived)
             artifact = directory / "forge.jar"
             artifact.write_bytes(b"audited Forge artifact")
             manifest = directory / "artifacts.json"
-            manifest.write_bytes(b'{"schema":1}')
             verification = directory / "verification.json"
-            commit = "a" * 40
             checksums = {algorithm: hashlib.new(algorithm, artifact.read_bytes()).hexdigest()
                          for algorithm in ("sha1", "sha256", "sha512")}
             report = {"minecraft": "1.19.4", "platform": "forge", "result": "pass", "artifact_sha256": checksums["sha256"]}
             plan = {"schema": 1, "audit": {"result": "pass", "artifacts": 1}, "tag": "tandemount-1.0.0",
-                    "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
-                    "source": {"file": str(archive), "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "source_commit": commit},
+                    "source": {"file": str(archive), "sha256": hashlib.sha256(archived).hexdigest(),
+                               "source_commit": head, "version": "1.0.0", "files": 3},
                     "verification": str(verification),
                     "entries": [{"id": "forge-1.19.4", "family": "forge", "minecraft": ["1.19.4"], "platforms": ["forge"],
                                  "file": str(artifact), "version_number": "1.0.0+forge-mc1.19.4", **checksums}]}
             matrix = {"targets": [{"minecraft": "1.19.4", "platforms": {"forge": {"available": True}}}]}
 
+            def store_manifest():
+                manifest.write_text(json.dumps({"schema": 1, "source_commit": head,
+                                                "source": {**plan["source"], "file": archive.name}}))
+                plan["manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+
             def store_report():
-                verification.write_text(json.dumps({"result": "pass", "source_commit": commit,
+                verification.write_text(json.dumps({"result": "pass", "source_commit": head,
                                                     "native_reports": [report], "manifest_sha256": plan["manifest_sha256"],
                                                     "source_archive_sha256": plan["source"]["sha256"]}))
                 plan["verification_sha256"] = hashlib.sha256(verification.read_bytes()).hexdigest()
 
             def validate(project=self.unpublished):
-                with patch("publish_modrinth.subprocess.check_output", side_effect=[commit, ""]):
+                with patch("publish_modrinth.ROOT", directory):
                     return publish_modrinth.validate_plan(plan, matrix, manifest, project)
 
+            store_manifest()
             store_report()
             self.assertEqual(validate(), 1)
             with self.assertRaisesRegex(ValueError, "lacks matching evidence"):
@@ -178,7 +190,7 @@ class ModrinthPublishTests(unittest.TestCase):
             archive.write_bytes(b"changed archive")
             with self.assertRaisesRegex(ValueError, "source archive SHA-256 mismatch"):
                 validate()
-            archive.write_bytes(b"source archive for this commit")
+            archive.write_bytes(archived)
             verification.write_bytes(b"changed verification report")
             with self.assertRaisesRegex(ValueError, "verification report SHA-256 mismatch"):
                 validate()
@@ -188,10 +200,14 @@ class ModrinthPublishTests(unittest.TestCase):
                 validate()
 
             plan["tag"] = "tandemount-1.0.1"
+            archive = directory / "Tandemount-1.0.1-source.zip"
+            archive.write_bytes(git(directory, "archive", "--format=zip", "--prefix=Tandemount-1.0.1/", "HEAD"))
+            plan["source"].update(file=str(archive), sha256=hashlib.sha256(archive.read_bytes()).hexdigest(), version="1.0.1")
             plan["entries"][0].update(family="fabric", minecraft=["26.3"], platforms=["fabric"],
                                       id="fabric-26.3", version_number="1.0.1+fabric-mc26.3")
             report.update(minecraft="26.3", platform="fabric", artifact_sha256=checksums["sha256"])
             matrix["targets"] += [{"minecraft": "26.3", "platforms": {"fabric": {"available": True}}}]
+            store_manifest()
             store_report()
             with self.assertRaisesRegex(ValueError, "Missing raw Geyser evidence directory"):
                 validate(release_project())

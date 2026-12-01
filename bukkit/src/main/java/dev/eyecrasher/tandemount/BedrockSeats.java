@@ -88,7 +88,6 @@ final class BedrockSeats {
         if (projection == null) return;
         for (int helper : projection.helpers) helpers.remove(helper, projection);
         horses.remove(projection.horse, projection);
-        for (Viewer viewer : viewers.values()) viewer.view.forget(id);
     }
 
     void move(Ride ride) throws ReflectiveOperationException {
