@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package dev.eyecrasher.tandemount.modern;
 
+import dev.eyecrasher.tandemount.geyser.GeyserConnections;
 import dev.eyecrasher.tandemount.geyser.GeyserSeatPackets;
 import dev.eyecrasher.tandemount.geyser.GeyserSeatPackets.Position;
 import dev.eyecrasher.tandemount.modern.TandemRuntime.Ride;
@@ -10,6 +11,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -19,19 +21,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Optional local Geyser projection on the supported modern mod loaders. */
 final class GeyserModSeats {
     private final GeyserSeatPackets packets;
-    private final Object api;
-    private final Method isBedrock, isOpen, eventLoop, write, contents, removedIds;
+    private final GeyserConnections connections;
+    private final Method isOpen, eventLoop, write, contents;
     private final Constructor<?> bundle;
-    private final Class<?> bundleType, removedType, respawnType;
+    private final Class<?> bundleType;
     private final ConcurrentMap<Object, Viewer> viewers = new ConcurrentHashMap<Object, Viewer>();
     private final ConcurrentMap<Integer, Seat> helpers = new ConcurrentHashMap<Integer, Seat>();
     private final ConcurrentMap<Integer, Seat> horses = new ConcurrentHashMap<Integer, Seat>();
 
     static GeyserModSeats open() {
         Class<?> type;
-        try { type = Class.forName("org.geysermc.geyser.api.GeyserApi"); }
+        try {
+            type = Class.forName("org.geysermc.geyser.api.GeyserApi");
+            return new GeyserModSeats(type);
+        }
         catch (ClassNotFoundException absent) { return null; }
-        try { return new GeyserModSeats(type); }
         catch (Exception | LinkageError failure) {
             TandemRuntime.log("Geyser rear-seat projection unavailable: " + failure.getClass().getSimpleName());
             return null;
@@ -39,8 +43,7 @@ final class GeyserModSeats {
     }
 
     private GeyserModSeats(Class<?> type) throws Exception {
-        api = type.getMethod("api").invoke(null);
-        isBedrock = type.getMethod("isBedrockPlayer", UUID.class);
+        connections = new GeyserConnections(type);
         packets = new GeyserSeatPackets(Names.type("Interaction"), Names.field("EntityType.INTERACTION", null));
         Class<?> channel = Class.forName("io.netty.channel.Channel");
         isOpen = channel.getMethod("isOpen");
@@ -50,14 +53,11 @@ final class GeyserModSeats {
         bundleType = Class.forName(game + "ClientboundBundlePacket");
         contents = bundleType.getMethod("subPackets");
         bundle = bundleType.getConstructor(Iterable.class);
-        removedType = Class.forName(game + "ClientboundRemoveEntitiesPacket");
-        removedIds = removedType.getMethod("entityIds");
-        respawnType = Class.forName(game + "ClientboundRespawnPacket");
     }
 
     void joined(Object connection, Object player) throws Exception {
-        if (!Boolean.TRUE.equals(isBedrock.invoke(api, Names.call("entity.uuid", player)))) return;
         Object channel = Names.field("Connection.channel", connection);
+        if (!connections.matches((UUID) Names.call("entity.uuid", player), channel)) return;
         viewers.put(connection, new Viewer(channel, (Executor) eventLoop.invoke(channel)));
     }
 
@@ -75,9 +75,11 @@ final class GeyserModSeats {
         Position horse = point(ride.horse);
         double yaw = Math.toRadians(((Number) Names.call("entity.yaw", ride.horse)).doubleValue());
         Settings settings = TandemRuntime.SETTINGS;
+        double riderHeight = ride.attachment.riderFeet() - point(ride.seat).y;
         Seat seat = new Seat(id(ride.seat), id(ride.horse), (UUID) Names.call("entity.uuid", ride.seat), ids,
-                new Position(horse.x + Math.sin(yaw) * settings.rear, horse.y + settings.height,
-                        horse.z - Math.cos(yaw) * settings.rear), packets.metadata(id(ride.seat)));
+                riderHeight, packets.metadata(id(ride.seat)));
+        Names.call("entity.position", ride.seat, horse.x + Math.sin(yaw) * settings.rear,
+                horse.y + settings.height - riderHeight, horse.z - Math.cos(yaw) * settings.rear);
         for (int helper : ids) helpers.put(helper, seat);
         horses.put(seat.horse, seat);
     }
@@ -98,20 +100,23 @@ final class GeyserModSeats {
         retired.run();
     }
 
-    void move(Ride ride) throws Exception {
+    void move(Ride ride, Object tracker) throws Exception {
         Seat seat = helpers.get(id(ride.seat));
-        if (seat == null) return;
-        Position before = seat.position, now = point(ride.rider);
-        if (before.x == now.x && before.y == now.y && before.z == now.z) return;
-        seat.position = now;
-        for (Viewer viewer : viewers.values()) {
-            if (!viewer.positions.containsKey(seat.id)) continue;
+        if (seat == null || tracker == null || viewers.isEmpty()) return;
+        Position at = point(ride.rider);
+        Object synchronizer = Names.field("ServerEntity.synchronizer", tracker);
+        for (Object listener : (Set<?>) Names.field("TrackedEntity.seenBy", synchronizer)) {
+            Object connection = Names.field("ServerCommonPacketListenerImpl.connection", listener);
+            Viewer viewer = viewers.get(connection);
+            if (viewer == null) continue;
+            Position previous = viewer.positions.get(seat.id);
+            if (previous == null || previous.same(at)) continue;
             viewer.loop.execute(() -> {
-                Position old = viewer.positions.get(seat.id), at = seat.position;
-                if (old == null || old == at || helpers.get(seat.id) != seat) return;
+                if (viewer.positions.get(seat.id) != previous || helpers.get(seat.id) != seat
+                        || viewers.get(connection) != viewer) return;
                 try {
-                    write.invoke(viewer.channel, packets.movement(seat.id, old, at));
-                    viewer.positions.replace(seat.id, old, at);
+                    write.invoke(viewer.channel, packets.movement(seat.id, previous, at));
+                    viewer.positions.replace(seat.id, previous, at);
                 } catch (ReflectiveOperationException failure) {
                     TandemRuntime.error("Bedrock rear-seat movement", failure);
                 }
@@ -134,14 +139,12 @@ final class GeyserModSeats {
     }
 
     private void project(Viewer viewer, Object packet, List<Object> result) throws Exception {
-        if (packet.getClass() == removedType) {
-            for (Object id : (Iterable<?>) removedIds.invoke(packet)) viewer.positions.remove(id);
-        } else if (packet.getClass() == respawnType) viewer.positions.clear();
+        packets.retireTracking(packet, viewer.positions);
         int spawn = packets.spawnEntity(packet);
         Seat seat = helpers.get(spawn);
         if (seat != null) {
             if (seat.id == spawn) {
-                Position at = seat.position;
+                Position at = packets.spawnPosition(packet, seat.riderHeight);
                 result.add(packets.spawn(spawn, seat.uuid, at));
                 result.add(seat.metadata);
                 viewer.positions.put(spawn, at);
@@ -176,14 +179,14 @@ final class GeyserModSeats {
         final UUID uuid;
         final int[] helpers;
         final Object metadata;
-        volatile Position position;
+        final double riderHeight;
 
-        Seat(int id, int horse, UUID uuid, int[] helpers, Position position, Object metadata) {
+        Seat(int id, int horse, UUID uuid, int[] helpers, double riderHeight, Object metadata) {
             this.id = id;
             this.horse = horse;
             this.uuid = uuid;
             this.helpers = helpers;
-            this.position = position;
+            this.riderHeight = riderHeight;
             this.metadata = metadata;
         }
     }

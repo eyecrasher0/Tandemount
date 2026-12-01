@@ -12,6 +12,7 @@ from unittest.mock import patch
 import urllib.error
 
 import publish_modrinth
+from project_metadata import release_project, release_targets
 
 
 class ModrinthPublishTests(unittest.TestCase):
@@ -76,9 +77,17 @@ class ModrinthPublishTests(unittest.TestCase):
 
     def test_platform_availability_resolves_to_206_exact_targets(self):
         matrix = json.loads((publish_modrinth.ROOT / "platforms.json").read_text())
-        targets = publish_modrinth.expected_targets(matrix)
+        targets = release_targets(matrix, self.project)
         self.assertEqual(len(matrix["targets"]), 38)
         self.assertEqual(len(targets), 206)
+
+    def test_geyser_release_targets_apply_the_bukkit_baseline_and_exact_mod_versions(self):
+        matrix = json.loads((publish_modrinth.ROOT / "platforms.json").read_text())
+        targets = release_targets(matrix, release_project())
+        self.assertTrue({("1.20.5", "paper"), ("1.20.5", "spigot"), ("26.3", "folia"),
+                         ("26.3", "purpur"), ("26.3", "fabric"), ("26.3", "neoforge")} <= targets)
+        self.assertFalse({("1.20.4", "paper"), ("1.20.5", "purpur"), ("26.2", "fabric"),
+                          ("26.2", "neoforge"), ("1.7.10", "forge"), ("26.3", "forge")} & targets)
 
     def test_unknown_post_outcome_is_not_retried_into_duplicate_versions(self):
         with patch("publish_modrinth.urllib.request.urlopen", side_effect=urllib.error.URLError("response lost")) as send:
@@ -153,7 +162,9 @@ class ModrinthPublishTests(unittest.TestCase):
             matrix = {"targets": [{"minecraft": "1.19.4", "platforms": {"forge": {"available": True}}}]}
 
             def store_report():
-                verification.write_text(json.dumps({"result": "pass", "source_commit": commit, "native_reports": [report]}))
+                verification.write_text(json.dumps({"result": "pass", "source_commit": commit,
+                                                    "native_reports": [report], "manifest_sha256": plan["manifest_sha256"],
+                                                    "source_archive_sha256": plan["source"]["sha256"]}))
                 plan["verification_sha256"] = hashlib.sha256(verification.read_bytes()).hexdigest()
 
             def validate(project=self.unpublished):
@@ -175,6 +186,15 @@ class ModrinthPublishTests(unittest.TestCase):
             store_report()
             with self.assertRaisesRegex(ValueError, "does not cover the staged artifact"):
                 validate()
+
+            plan["tag"] = "tandemount-1.0.1"
+            plan["entries"][0].update(family="fabric", minecraft=["26.3"], platforms=["fabric"],
+                                      id="fabric-26.3", version_number="1.0.1+fabric-mc26.3")
+            report.update(minecraft="26.3", platform="fabric", artifact_sha256=checksums["sha256"])
+            matrix["targets"] += [{"minecraft": "26.3", "platforms": {"fabric": {"available": True}}}]
+            store_report()
+            with self.assertRaisesRegex(ValueError, "Missing raw Geyser evidence hash"):
+                validate(release_project())
 
     def test_provider_description_resolves_documents_modules_and_artwork_on_main(self):
         with tempfile.TemporaryDirectory() as folder:

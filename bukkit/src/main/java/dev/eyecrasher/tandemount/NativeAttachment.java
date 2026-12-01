@@ -253,7 +253,7 @@ final class NativeAttachment {
 
     private Entity carrier(Ride ride, int index) { return ride.helpers[1 + index * carrierStride]; }
 
-    private double passengerHeight(Entity parent, Entity child) throws ReflectiveOperationException {
+    double passengerHeight(Entity parent, Entity child) throws ReflectiveOperationException {
         Object nativeParent = Reflect.handle(parent), nativeChild = Reflect.handle(child);
         if (alias("passengerPosition") != null) {
             Object point = mapped(nativeParent, "getPassengerRidingPosition", "passengerPosition", nativeChild);

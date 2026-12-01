@@ -20,33 +20,38 @@ public final class GeyserRideFixture {
 
     public static void tick(Object server, long tick) throws Exception {
         if (Files.exists(COMMAND)) {
-            String[] args = new String(Files.readAllBytes(COMMAND), StandardCharsets.UTF_8).trim().split(" +");
+            String[] args = new String(Files.readAllBytes(COMMAND), StandardCharsets.UTF_8).trim().split("\\s+");
             Files.delete(COMMAND);
-            if (args[0].equals("setup")) {
+            if (args[0].equals("setup") && args.length == 3) {
                 Object players = Names.call("server.players", server);
                 driver = players.getClass().getMethod("getPlayerByName", String.class).invoke(players, args[1]);
                 rider = players.getClass().getMethod("getPlayerByName", String.class).invoke(players, args[2]);
                 if (driver == null || rider == null) throw new IllegalStateException("Both fixture riders must be connected");
                 if (horse != null) Names.call("entity.discard", horse);
-                horse = NativeTests.horse(Names.call("entity.level", driver), 3.5);
+                Object level = Names.call("entity.level", driver);
+                NativeTests.teleport(driver, level, 2.5, 70, 2.5);
+                NativeTests.teleport(rider, level, 4.5, 70, 2.5);
+                horse = NativeTests.horse(level, 3.5);
                 Names.call("entity.position", horse, 3.5, 70.0, 2.5);
                 Names.call("entity.rotation", horse, -90f);
                 Names.call("mob.noAi", horse, true);
                 setupAt = tick + 30;
-            } else if (args[0].equals("move")) {
+                moveAt = reportAt = 0;
+            } else if (args[0].equals("move") && args.length == 1) {
                 moved = 0;
                 moveAt = tick + 1;
-            } else if (args[0].equals("dismount")) {
-                Names.call("entity.dismount", args[1].equals("rider") ? rider : driver);
+            } else if (args[0].equals("dismount") && args.length == 2) {
+                Object target;
+                if (args[1].equals("rider")) target = rider;
+                else if (args[1].equals("driver")) target = driver;
+                else throw new IllegalArgumentException("Expected driver or rider");
+                Names.call("entity.dismount", target);
                 reportAt = tick + 12;
-            }
+            } else if (args[0].equals("state") && args.length == 1) reportAt = tick;
+            else throw new IllegalArgumentException("Unknown Geyser fixture command");
         }
         if (setupAt == tick) {
             if (!Names.mount(driver, horse)) throw new IllegalStateException("Fixture driver could not mount");
-            Object hand = Names.field("InteractionHand.MAIN_HAND", null);
-            if (Names.method("player.interact").getParameterCount() == 3)
-                Names.call("player.interact", rider, horse, hand, null);
-            else Names.call("player.interact", rider, horse, hand);
             reportAt = tick + 8;
         }
         if (moveAt == tick && moved < 28) {

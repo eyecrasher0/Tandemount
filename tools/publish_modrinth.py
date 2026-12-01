@@ -15,7 +15,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from release_audit import DEFAULT_MANIFEST
+from geyser_evidence import valid_hash, verified_geyser
+from project_metadata import geyser_target, release_manifest, release_project, release_state, release_targets
 
 ROOT = Path(__file__).resolve().parents[1]
 V2 = "https://api.modrinth.com/v2"
@@ -91,13 +92,6 @@ def multipart(fields, files=()):
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
-def expected_targets(matrix):
-    return {(target["minecraft"], platform)
-            for target in matrix["targets"]
-            for platform, state in target["platforms"].items()
-            if state["available"]}
-
-
 def validate_plan(plan, matrix, manifest_path, project):
     if plan.get("schema") != 1 or plan.get("audit", {}).get("result") != "pass":
         raise ValueError("A passing publication plan is required")
@@ -121,12 +115,25 @@ def validate_plan(plan, matrix, manifest_path, project):
     if hashlib.sha256(verification_bytes).hexdigest() != plan["verification_sha256"]:
         raise ValueError("Staged verification report SHA-256 mismatch")
     verification = json.loads(verification_bytes)
-    if verification.get("result") != "pass" or verification.get("source_commit") != source_commit:
-        raise ValueError("Verification report must pass for the planned source commit")
-    verified = {(report["minecraft"], report["platform"]): report["artifact_sha256"]
-                for report in verification["native_reports"] if report["result"] == "pass"}
+    if (verification.get("result") != "pass" or verification.get("source_commit") != source_commit
+            or verification.get("manifest_sha256") != plan["manifest_sha256"]
+            or verification.get("source_archive_sha256") != plan["source"]["sha256"]):
+        raise ValueError("Verification report must pass for the planned source and manifest")
+    verified = {}
+    for report in verification["native_reports"]:
+        pair = report["minecraft"], report["platform"]
+        if report["result"] != "pass":
+            continue
+        if pair in verified:
+            raise ValueError("Duplicate verification report for " + repr(pair))
+        requirement = geyser_target(project, *pair)
+        if requirement:
+            if not valid_hash(report.get("geyser_raw_sha256")):
+                raise ValueError("Missing raw Geyser evidence hash for " + repr(pair))
+            verified_geyser(report.get("geyser"), report, requirement)
+        verified[pair] = report["artifact_sha256"]
 
-    expected = expected_targets(matrix)
+    expected = release_targets(matrix, project)
     declared = set()
     version_numbers = set()
     for entry in plan.get("entries", []):
@@ -147,6 +154,8 @@ def validate_plan(plan, matrix, manifest_path, project):
             raise ValueError("Publication plan contains duplicate exact targets")
         declared.update(pairs)
         number = entry["version_number"]
+        if number != project["version"] + "+" + family + "-mc" + mc_versions[0]:
+            raise ValueError("Publication entry version number differs from its exact release target")
         if number in version_numbers:
             raise ValueError("Publication plan contains duplicate version numbers")
         version_numbers.add(number)
@@ -377,15 +386,19 @@ def hash_matches(version, entry):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--plan", type=Path, default=ROOT / ".agents/release/plan.json")
-    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
-    parser.add_argument("--state", type=Path, default=ROOT / ".agents/release/modrinth-state.json")
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--state", type=Path)
     parser.add_argument("--apply", action="store_true", help="Create the unlisted project and upload all audited files")
     args = parser.parse_args()
     try:
+        project = release_project()
+        version = project["version"]
+        args.plan = args.plan or release_state(version) / "plan.json"
+        args.manifest = args.manifest or release_manifest(version)
+        args.state = args.state or release_state(version) / "modrinth-state.json"
         plan = json.loads(args.plan.read_text(encoding="utf-8"))
         matrix = json.loads((ROOT / "platforms.json").read_text(encoding="utf-8"))
-        project = json.loads((ROOT / "release/project.json").read_text(encoding="utf-8"))
         targets = validate_plan(plan, matrix, args.manifest, project)
         summary = {"mode": "apply" if args.apply else "dry-run", "entries": len(plan["entries"]), "targets": targets,
                    "project_slug": project.get("modrinth_slug", project["id"]),

@@ -10,14 +10,22 @@ Geyser displays a zero-size Interaction as an invisible armor stand.
 The projection keeps the native seat's entity ID and corrects the
 vertical offset of that translated actor.
 
-The Bukkit adapter recognizes the spawn, movement, and mount packet shapes
-in the supported native server distributions. It uses relative movement
-for the pre-position-sync protocol, the PositionMoveRotation record for
-intermediate servers, and PositionPath on 26.3. Older server tests use
-[ViaVersion](https://github.com/ViaVersion/ViaVersion) with Geyser-Spigot.
-The Fabric and NeoForge adapters use the exact 26.3 login and send hooks
-from the official server declarations. All adapters derive the seat position
-from the native passenger and preserve the native graph on Java connections.
+Both adapters bind the Geyser UUID lookup to the server channel by comparing
+the downstream channel's actual endpoints in both directions. Geyser uses
+MCProtocolLib 26.3-4 for its TCP and in-process sessions.
+[Geyser session](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/session/GeyserSession.java) ·
+[MCProtocolLib 26.3-4 sources](https://repo.opencollab.dev/maven-releases/org/geysermc/mcprotocollib/protocol/26.3-4/protocol-26.3-4-sources.jar)
+
+The Bukkit adapter uses the `Entity.getTrackedBy` API in Spigot 1.20.5 and
+Paper to select movement recipients. The Fabric and NeoForge adapters use
+the `ChunkMap$TrackedEntity.seenBy` and `ServerCommonPacketListenerImpl.connection`
+declarations in the official Minecraft 26.3 server. The spawn coordinates
+come from `ClientboundAddEntityPacket`. Movement uses a relative delta or
+teleport on earlier protocols, `PositionMoveRotation` on intermediate
+versions, and `PositionPath` on 26.3.
+[Spigot 1.20.5 API sources](https://hub.spigotmc.org/nexus/content/repositories/snapshots/org/spigotmc/spigot-api/1.20.5-R0.1-SNAPSHOT/spigot-api-1.20.5-R0.1-20240429.101539-37-sources.jar) ·
+[Paper 1.20.5 entity tracking API](https://jd.papermc.io/paper/1.20.5/org/bukkit/entity/Entity.html#getTrackedBy()) ·
+[Official Minecraft 26.3 metadata](https://piston-meta.mojang.com/v1/packages/daeed026145a189ff7234dcd8ed5b916dc18fa9b/26.3.json)
 
 
 Tandemount was implemented independently after the owner's instruction to

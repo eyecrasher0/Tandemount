@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package dev.eyecrasher.tandemount;
 
+import dev.eyecrasher.tandemount.geyser.GeyserConnections;
 import dev.eyecrasher.tandemount.geyser.GeyserSeatPackets;
 import dev.eyecrasher.tandemount.geyser.GeyserSeatPackets.Position;
 import org.bukkit.Location;
@@ -13,13 +14,14 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.Executor;
 
 /** Projects one Bedrock view per local Geyser connection without changing native riding. */
 final class BedrockSeats {
     private final TandemountPlugin plugin;
     private final GeyserSeatPackets packets;
-    private final Object geyserApi;
-    private final Method isBedrock, trackedBy;
+    private final GeyserConnections connections;
+    private final Method trackedBy;
     private final ConcurrentMap<UUID, Viewer> viewers = new ConcurrentHashMap<UUID, Viewer>();
     private final ConcurrentMap<Integer, Seat> helpers = new ConcurrentHashMap<Integer, Seat>();
     private final ConcurrentMap<Integer, Seat> horses = new ConcurrentHashMap<Integer, Seat>();
@@ -44,24 +46,23 @@ final class BedrockSeats {
     private BedrockSeats(TandemountPlugin plugin, Plugin geyser) throws ReflectiveOperationException {
         this.plugin = plugin;
         Class<?> api = Class.forName("org.geysermc.geyser.api.GeyserApi", true, geyser.getClass().getClassLoader());
-        geyserApi = Reflect.call(api.getMethod("api"), (Object) null);
-        isBedrock = api.getMethod("isBedrockPlayer", UUID.class);
+        connections = new GeyserConnections(api);
         trackedBy = Entity.class.getMethod("getTrackedBy");
         packets = plugin.nativeAccess.attachment.geyserPackets();
     }
 
-    boolean isBedrock(UUID player) {
-        try { return Boolean.TRUE.equals(Reflect.call(isBedrock, geyserApi, player)); }
-        catch (ReflectiveOperationException | RuntimeException failure) {
-            plugin.debug("Could not identify a Geyser viewer", failure);
-            return false;
-        }
+    Viewer viewer(Player player, Object channel, Executor loop) {
+        return connections.matches(player.getUniqueId(), channel) ? new Viewer(player, loop) : null;
     }
 
-    void connect(UUID player, Object listener, Object context) { viewers.put(player, new Viewer(listener, context)); }
+    void connect(Viewer viewer, Object context) {
+        viewer.context = context;
+        viewers.put(viewer.player.getUniqueId(), viewer);
+    }
 
-    void disconnect(UUID player, Object listener) {
-        viewers.computeIfPresent(player, (id, viewer) -> viewer.listener == listener ? null : viewer);
+    void disconnect(Viewer viewer) {
+        viewers.remove(viewer.player.getUniqueId(), viewer);
+        viewer.positions.clear();
     }
 
     void clear() {
@@ -74,8 +75,10 @@ final class BedrockSeats {
         Location at = ride.horse.getLocation();
         Settings settings = ride.plugin.settings;
         double yaw = Math.toRadians(at.getYaw());
-        at.add(Math.sin(yaw) * settings.rearward, settings.vertical, -Math.cos(yaw) * settings.rearward);
-        Seat projection = new Seat(ride, point(at), packets.metadata(ride.seat.getEntityId()));
+        double height = plugin.nativeAccess.attachment.passengerHeight(ride.seat, ride.rider);
+        at.add(Math.sin(yaw) * settings.rearward, settings.vertical - height, -Math.cos(yaw) * settings.rearward);
+        Reflect.call(plugin.nativeAccess.position, ride.nativeSeat, at.getX(), at.getY(), at.getZ());
+        Seat projection = new Seat(ride, height, packets.metadata(ride.seat.getEntityId()));
         for (int helper : projection.helpers) helpers.put(helper, projection);
         horses.put(projection.horse, projection);
     }
@@ -90,29 +93,27 @@ final class BedrockSeats {
 
     void move(Ride ride) throws ReflectiveOperationException {
         Seat projection = helpers.get(ride.seat.getEntityId());
-        if (projection == null) return;
-        Location at = ride.rider.getLocation();
-        Position old = projection.position;
-        if (old.x == at.getX() && old.y == at.getY() && old.z == at.getZ()) return;
-        projection.position = point(at);
-        if (viewers.isEmpty()) return;
+        if (projection == null || viewers.isEmpty()) return;
+        Location location = ride.rider.getLocation();
+        Position at = new Position(location.getX(), location.getY(), location.getZ());
         @SuppressWarnings("unchecked")
         Set<Player> tracking = (Set<Player>) Reflect.call(trackedBy, ride.seat);
         for (Player player : tracking) {
             Viewer viewer = viewers.get(player.getUniqueId());
-            if (viewer != null) viewer.send(projection);
+            if (viewer != null && viewer.player == player) viewer.send(projection, at);
         }
     }
 
-    Object project(UUID player, Object packet) throws ReflectiveOperationException {
+    Object project(Viewer viewer, Object packet) throws ReflectiveOperationException {
+        packets.retireTracking(packet, viewer.positions);
         int spawned = packets.spawnEntity(packet);
         Seat projection = helpers.get(spawned);
         if (projection != null) {
             if (projection.id != spawned) return null;
-            Position at = projection.position;
-            Viewer viewer = viewers.get(player);
-            if (viewer != null) viewer.positions.put(spawned, at);
-            return packets.spawn(spawned, projection.uuid, at);
+            Position at = packets.spawnPosition(packet, projection.riderHeight);
+            Object replacement = packets.spawn(spawned, projection.uuid, at);
+            viewer.positions.put(spawned, at);
+            return replacement;
         }
         if (helpers.containsKey(packets.nativePoseEntity(packet))) return null;
         int vehicle = packets.mountVehicle(packet);
@@ -128,24 +129,23 @@ final class BedrockSeats {
         return projection != null && projection.id == id ? projection.metadata : null;
     }
 
-    private final class Viewer {
-        final Object listener, context, executor;
+    final class Viewer {
+        final Player player;
+        final Executor loop;
+        Object context;
         final ConcurrentMap<Integer, Position> positions = new ConcurrentHashMap<Integer, Position>();
 
-        Viewer(Object listener, Object context) {
-            this.listener = listener;
-            this.context = context;
-            try { executor = Reflect.call(context, "executor"); }
-            catch (ReflectiveOperationException failure) { throw new IllegalStateException(failure); }
-        }
+        Viewer(Player player, Executor loop) { this.player = player; this.loop = loop; }
 
-        void send(Seat projection) throws ReflectiveOperationException {
-            Reflect.call(executor, "execute", (Runnable) () -> {
-                Position old = positions.get(projection.id), at = projection.position;
-                if (old == null || old == at || helpers.get(projection.id) != projection) return;
+        void send(Seat projection, Position at) {
+            Position previous = positions.get(projection.id);
+            if (previous == null || previous.same(at)) return;
+            loop.execute(() -> {
+                if (positions.get(projection.id) != previous || helpers.get(projection.id) != projection
+                        || viewers.get(player.getUniqueId()) != this) return;
                 try {
-                    Reflect.call(context, "writeAndFlush", packets.movement(projection.id, old, at));
-                    positions.replace(projection.id, old, at);
+                    Reflect.call(context, "writeAndFlush", packets.movement(projection.id, previous, at));
+                    positions.replace(projection.id, previous, at);
                 } catch (ReflectiveOperationException | RuntimeException failure) {
                     plugin.debug("Could not update a Bedrock rear seat", failure);
                 }
@@ -153,25 +153,21 @@ final class BedrockSeats {
         }
     }
 
-    private static Position point(Location location) {
-        return new Position(location.getX(), location.getY(), location.getZ());
-    }
-
     private static final class Seat {
         final int id, horse;
         final UUID uuid;
         final int[] helpers;
         final Object metadata;
-        volatile Position position;
+        final double riderHeight;
 
-        Seat(Ride ride, Position position, Object metadata) {
+        Seat(Ride ride, double riderHeight, Object metadata) {
             id = ride.seat.getEntityId();
             uuid = ride.seat.getUniqueId();
             horse = ride.horse.getEntityId();
             helpers = new int[ride.helpers.length];
             for (int i = 0; i < helpers.length; i++) helpers[i] = ride.helpers[i].getEntityId();
             this.metadata = metadata;
-            this.position = position;
+            this.riderHeight = riderHeight;
         }
     }
 }

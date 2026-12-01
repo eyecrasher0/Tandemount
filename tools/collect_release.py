@@ -13,10 +13,11 @@ from uuid import uuid4
 
 from matrix_verify import sources
 from attachment_evidence import passed_probe
+from geyser_evidence import verified_geyser
 from legacy_evidence import (LEGACY_CARRIERS, LEGACY_REPORT, OBSERVER_OFFSETS, horse_moved,
                              legacy_fixture_digest, lifetime_passed, observer_snapshot_passed)
-from release_audit import DEFAULT_MANIFEST, ROOT, REQUIRED_CHECKS, PLUGIN_PLATFORMS, audit, digest, portable_report, unavailable_check
-from project_metadata import metadata
+from release_audit import ROOT, REQUIRED_CHECKS, PLUGIN_PLATFORMS, audit, child, digest, portable_report, unavailable_check
+from project_metadata import geyser_target, release_manifest, release_project, release_state, release_targets
 from source_archive import export
 
 
@@ -278,11 +279,14 @@ def load_matrix_record(directory, key, mode):
 
 
 def main():
+    version = release_project()["version"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--modern", type=Path, default=ROOT / ".agents/matrix-modern")
     parser.add_argument("--plugins", type=Path, default=ROOT / ".agents/matrix-plugins")
     parser.add_argument("--legacy", type=Path, default=ROOT / LEGACY_REPORT)
-    parser.add_argument("--output", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--geyser", type=Path, default=release_state(version) / "geyser",
+                        help="Directory of raw loopback Bedrock packet probe reports")
+    parser.add_argument("--output", type=Path, default=release_manifest(version))
     args = parser.parse_args()
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True):
         raise SystemExit("Commit release source before collecting evidence")
@@ -297,7 +301,8 @@ def main():
 def collect(args, staging, candidates, source_commit):
     matrix_path = ROOT / "platforms.json"
     matrix = json.loads(matrix_path.read_text())
-    project = metadata()
+    project = release_project()
+    required = release_targets(matrix, project)
     legacy = None
     evidence = staging / "native"
     (evidence / "raw").mkdir(parents=True)
@@ -306,8 +311,8 @@ def collect(args, staging, candidates, source_commit):
     binaries.mkdir()
     for target in matrix["targets"]:
         mc = target["minecraft"]
-        for platform, state in target["platforms"].items():
-            if not state["available"]:
+        for platform in target["platforms"]:
+            if (mc, platform) not in required:
                 continue
             key = platform + "-" + mc
             try:
@@ -340,6 +345,19 @@ def collect(args, staging, candidates, source_commit):
                 report["raw_report_sha256"] = digest(native_path)
                 if report["result"] != "pass":
                     raise ValueError("Native checks incomplete: " + repr(report["incomplete_checks"]))
+                requirement = geyser_target(project, mc, platform)
+                if requirement:
+                    geyser_bytes = child(args.geyser, key + ".json").read_bytes()
+                    geyser = verified_geyser(json.loads(geyser_bytes), report, requirement)
+                    capture_name = geyser["packet_capture_sha256"] + ".capture"
+                    capture = child(args.geyser, capture_name)
+                    if digest(capture) != geyser["packet_capture_sha256"]:
+                        raise ValueError("Geyser packet capture hash mismatch")
+                    shutil.copy2(capture, evidence / "raw" / capture_name)
+                    report["geyser"] = geyser
+                    geyser_hash = hashlib.sha256(geyser_bytes).hexdigest()
+                    report["geyser_raw_sha256"] = geyser_hash
+                    (evidence / "raw" / (geyser_hash + ".json")).write_bytes(geyser_bytes)
                 destination = binaries / artifact.name
                 if destination.exists() and digest(destination) != report["artifact_sha256"]:
                     raise ValueError("Conflicting staged artifact: " + destination.name)
@@ -357,8 +375,10 @@ def collect(args, staging, candidates, source_commit):
                     shutil.copy2(native_path, raw_copy)
                 reports.append(report)
                 entry["targets"].append({"minecraft": mc, "platform": platform})
-                entry["native_results"].append({"file": proof_path.name, "sha256": digest(proof_path),
-                                               "raw_sha256": report["raw_report_sha256"]})
+                proof = {"file": proof_path.name, "sha256": digest(proof_path), "raw_sha256": report["raw_report_sha256"]}
+                if requirement:
+                    proof["geyser_raw_sha256"] = report["geyser_raw_sha256"]
+                entry["native_results"].append(proof)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 errors.append(key + ": " + str(error))
     manifest = {"schema": 1, "name": "Tandemount", "license": "GPL-3.0-only", "source_commit": source_commit,

@@ -187,7 +187,7 @@ public final class TandemRuntime {
     private static boolean update(Ride ride) throws Exception {
         if (!destinationLoaded(ride)) return false;
         ride.attachment.update(false);
-        if (bedrockSeats != null) try { bedrockSeats.move(ride); }
+        if (bedrockSeats != null) try { bedrockSeats.move(ride, TRACKERS.get(ride.seat)); }
         catch (Exception failure) { error("Geyser rear-seat position", failure); }
         return true;
     }
@@ -228,7 +228,8 @@ public final class TandemRuntime {
         if (Boolean.getBoolean("tandemount.networktest")) fixture("ProtocolEvidence", server);
         if (Boolean.getBoolean("tandemount.selftest")) fixture("NativeTests", server);
         if (Boolean.getBoolean("tandemount.networktest")) fixture("ModernWireTests", server);
-        if (Boolean.getBoolean("tandemount.geysertest")) fixture("GeyserRideFixture", server);
+        if (Names.TABLE.containsKey("h.geyserSend") && Boolean.getBoolean("tandemount.geysertest"))
+            fixture("GeyserRideFixture", server);
     }
     private static void fixture(String name, Object server) {
         try { Class.forName("dev.eyecrasher.tandemount.modern.fixture." + name).getMethod("tick", Object.class, long.class).invoke(null, server, ticks); }

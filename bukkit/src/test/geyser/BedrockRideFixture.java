@@ -12,10 +12,9 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Horse;
 import org.bukkit.entity.Player;
-import org.bukkit.event.player.PlayerInteractEntityEvent;
-import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -38,9 +37,10 @@ public final class BedrockRideFixture extends JavaPlugin {
     }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (args.length == 0) return false;
+        if (!(sender instanceof ConsoleCommandSender) || args.length == 0) return false;
         switch (args[0]) {
             case "setup":
+                if (args.length != 3) return false;
                 Player first = Bukkit.getPlayerExact(args[1]), second = Bukkit.getPlayerExact(args[2]);
                 if (first == null || second == null) throw new IllegalArgumentException("Probe players must be online");
                 driver = first;
@@ -48,16 +48,26 @@ public final class BedrockRideFixture extends JavaPlugin {
                 prepare();
                 break;
             case "move":
+                if (args.length != 1) return false;
                 run(1, () -> move(0));
                 break;
             case "dismount":
+                if (args.length != 2) return false;
+                Player target;
+                if (args[1].equals("rider")) target = rider;
+                else if (args[1].equals("driver")) target = driver;
+                else return false;
                 run(1, () -> {
-                    (args[1].equals("rider") ? rider : driver).leaveVehicle();
+                    target.leaveVehicle();
                     run(12, this::state);
                 });
                 break;
-            default:
+            case "state":
+                if (args.length != 1) return false;
                 run(1, this::state);
+                break;
+            default:
+                return false;
         }
         return true;
     }
@@ -88,11 +98,11 @@ public final class BedrockRideFixture extends JavaPlugin {
             h.getInventory().setSaddle(new ItemStack(Material.SADDLE));
             h.setAI(false);
             h.setInvulnerable(true);
-            h.setPersistent(false);
+            try { Horse.class.getMethod("setPersistent", boolean.class).invoke(h, false); }
+            catch (ReflectiveOperationException failure) { throw new IllegalStateException(failure); }
         });
         run(30, () -> {
-            horse.addPassenger(driver);
-            Bukkit.getPluginManager().callEvent(new PlayerInteractEntityEvent(rider, horse, EquipmentSlot.HAND));
+            if (!horse.addPassenger(driver)) throw new IllegalStateException("Fixture driver could not mount");
             run(8, this::state);
         });
     }

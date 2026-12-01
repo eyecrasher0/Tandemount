@@ -2,8 +2,8 @@
 
 `project.json` defines the project identity. `tools/collect_release.py` produces
 the release manifest from current compiled artifacts and native matrix records.
-After a complete audit, `build/release/latest-artifacts.json` points to the
-manifest alongside its reports under `build/release/candidates/`.
+After a complete audit, `build/release/<version>/latest-artifacts.json` points
+to the manifest alongside its reports under `build/release/<version>/candidates/`.
 Collection refuses changed source, changed raw reports, mismatched artifact
 hashes, and missing named behavioral checks; it does not convert an overall
 fixture result into blanket compatibility.
@@ -25,7 +25,7 @@ publication plan:
 
 ```sh
 python3 tools/collect_release.py
-python3 tools/release_audit.py --output .agents/release/audit.json
+python3 tools/release_audit.py
 ```
 
 The audit verifies the artifact and metadata contracts, evidence hashes and
@@ -87,3 +87,55 @@ An unavailable cancellable dismount API is disclosed as `not-applicable`, with
 a reason, only for Forge 1.7.10 and Fabric Loader-only installations. Ordinary
 dismount still requires native evidence. No lifecycle check can use this
 exception. Actual rendered appearance remains a separate verification item.
+
+## Geyser release evidence
+
+For 1.0.1, `release/project.json` selects the exact local Geyser targets from
+the platform matrix. Run `tools/matrix_verify.py` with `--release-targets`
+and the existing mode and EULA options to produce the Java reports. Test the
+same Tandemount JAR and server build with the matching local Geyser using a
+Bedrock packet client in a disposable loopback world under `TANDEMOUNT_CACHE`.
+Install ViaVersion for Geyser-Spigot below the native Java protocol.
+
+Use the separate `tandemount-geyser-1.0.1-fixture.jar` from the Bukkit fixture
+build. Send `tmgeyser setup <driver> <rider>` and subsequent commands through
+the server console. On Fabric and NeoForge, install the separate modern fixture
+JAR, set `-Dtandemount.geysertest=true`, and supply each command in
+`tandemount-geyser-scenario.txt` in the disposable server directory. Prepare a
+stone floor from `0 69 0` to `13 69 6` in the mod fixture world before setup.
+
+Wait for setup to report `seat=-1` with the driver mounted. The Bedrock rider
+interacts with the horse over the network. Use `state` to identify the assigned
+seat and confirm the rider joined. Capture the seat and rider link, use `move`
+to advance the horse, and compare received seat positions against the rear
+rider's expected position. Join a late Bedrock observer while the horse is
+still occupied and verify it receives the same seat and link. Capture the
+seat and link removal after the Bedrock rider sends ordinary dismount input.
+The fixture's `dismount driver` and `dismount rider` controls are available
+for setup and cleanup.
+
+Write the real packet probe's JSON to
+`.agents/release/1.0.1/geyser/<platform>-<minecraft>.json` or pass its directory
+to `tools/collect_release.py --geyser`. Use schema `1`, kind
+`bedrock-protocol`, result `pass`, and network `loopback`. Include
+`minecraft`, `platform`, `artifact_sha256`, and the complete `server`
+identity from the executed runtime, matching the Java report. Record
+`bridge` with `distribution` (`geyser-spigot`, `geyser-fabric`, or
+`geyser-neoforge`), `transport` (`tcp` or `in-process`), `version`, and
+`sha256`. When running ViaVersion, include its `version` and `sha256` in
+`via_version`. Include `fixture_sha256`, `probe_sha256`, `client_sha256`,
+and `packet_capture_sha256` so the inputs and packet capture can be matched
+to a retained run. Keep the packet capture beside the report as
+`<packet_capture_sha256>.capture`. Set each of these `checks` to true after
+observing it.
+
+- `bedrock-interaction-opens-rear-seat`
+- `bedrock-client-receives-seat-and-rider-link`
+- `bedrock-seat-follows-passenger-position`
+- `bedrock-late-observer-receives-seat-and-rider-link`
+- `bedrock-dismount-removes-seat-and-rider-link`
+
+Retain the captures, world, and private runner in ignored test storage. The
+audited `verification.json` carries the check results and hashes. These
+packet checks establish network behavior. Physical Bedrock client rendering
+requires separate visual evidence.

@@ -12,6 +12,7 @@ import java.lang.reflect.ParameterizedType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Vanilla packets used to show one Geyser viewer the rear seat's projection. */
@@ -19,8 +20,9 @@ public final class GeyserSeatPackets {
     private static final String GAME = "net.minecraft.network.protocol.game.";
     // Geyser's player attachment to a zero-height Interaction is -0.35 blocks.
     private static final double HEIGHT = 0.35;
-    private final Class<?> spawnType, dataType, teleportType, motionType, syncType, mountsType;
-    private final Field spawnId, dataId, teleportId, motionId, syncId, mountId, riders;
+    private final Class<?> spawnType, dataType, teleportType, motionType, syncType, mountsType, removeType, respawnType;
+    private final Field spawnId, dataId, teleportId, motionId, syncId, mountId, riders, removedIds;
+    private final Field[] spawnCoordinates;
     private final Constructor<?> spawn, metadata, vector, sync, position, relative;
     private final Method positionPath, wrap, release;
     private final Constructor<?> buffer, readMount, readTeleport;
@@ -35,6 +37,10 @@ public final class GeyserSeatPackets {
             this.y = y;
             this.z = z;
         }
+
+        public boolean same(Position other) {
+            return x == other.x && y == other.y && z == other.z;
+        }
     }
 
     public GeyserSeatPackets(Class<?> interactionClass, Object interaction) throws ReflectiveOperationException {
@@ -44,11 +50,19 @@ public final class GeyserSeatPackets {
         teleportType = type(GAME + "ClientboundTeleportEntityPacket", GAME + "PacketPlayOutEntityTeleport");
         motionType = type(GAME + "ClientboundMoveEntityPacket", GAME + "PacketPlayOutEntity");
         mountsType = type(GAME + "ClientboundSetPassengersPacket", GAME + "PacketPlayOutMount");
+        removeType = type(GAME + "ClientboundRemoveEntitiesPacket", GAME + "PacketPlayOutEntityDestroy");
+        respawnType = type(GAME + "ClientboundRespawnPacket", GAME + "PacketPlayOutRespawn");
+        removedIds = instanceField(removeType, Class.forName("it.unimi.dsi.fastutil.ints.IntList"));
         Class<?> possibleSync;
         try { possibleSync = Class.forName(GAME + "ClientboundEntityPositionSyncPacket"); }
         catch (ClassNotFoundException old) { possibleSync = null; }
         syncType = possibleSync;
         spawnId = instanceField(spawnType, int.class);
+        spawnCoordinates = Arrays.stream(spawnType.getDeclaredFields())
+                .filter(field -> field.getType() == double.class && !Modifier.isStatic(field.getModifiers()))
+                .toArray(Field[]::new);
+        if (spawnCoordinates.length != 3) throw new NoSuchFieldException("Native spawn coordinates");
+        for (Field coordinate : spawnCoordinates) coordinate.setAccessible(true);
         dataId = instanceField(dataType, int.class);
         teleportId = instanceField(teleportType, int.class);
         motionId = instanceField(motionType, int.class);
@@ -122,6 +136,17 @@ public final class GeyserSeatPackets {
 
     public int spawnEntity(Object packet) throws IllegalAccessException {
         return packet.getClass() == spawnType ? spawnId.getInt(packet) : -1;
+    }
+
+    public Position spawnPosition(Object packet, double riderHeight) throws IllegalAccessException {
+        return new Position(spawnCoordinates[0].getDouble(packet), spawnCoordinates[1].getDouble(packet) + riderHeight,
+                spawnCoordinates[2].getDouble(packet));
+    }
+
+    public void retireTracking(Object packet, Map<Integer, Position> positions) throws IllegalAccessException {
+        if (packet.getClass() == respawnType) positions.clear();
+        else if (packet.getClass() == removeType)
+            for (Object id : (Iterable<?>) removedIds.get(packet)) positions.remove(id);
     }
 
     public int nativePoseEntity(Object packet) throws IllegalAccessException {

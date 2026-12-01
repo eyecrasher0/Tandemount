@@ -91,10 +91,14 @@ where they can join the horse again.
 
 ## Bedrock Edition through Geyser
 
-Use the server build listed for your Minecraft release and platform. Tandemount
-1.0.1 supports a local Geyser instance on compatible Bukkit cores, and on the
-Fabric and NeoForge builds that have a matching Geyser mod. Geyser-Spigot uses
-ViaVersion on server versions older than the Java protocol supported by Geyser.
+Choose the Tandemount 1.0.1 JAR for the exact Minecraft release and server
+platform listed in its verification report.
+[Tandemount 1.0.1 downloads](https://github.com/eyecrasher0/Tandemount/releases/tag/tandemount-1.0.1) ·
+[Verified game and platform pairs](https://github.com/eyecrasher0/Tandemount/releases/download/tandemount-1.0.1/verification.json)
+
+Use a Geyser installation on the same server. Geyser-Spigot requires Minecraft
+1.20.5 or later and ViaVersion below Geyser's native Java protocol. Geyser-Fabric
+and Geyser-NeoForge require a matching 26.3 game and loader for this release.
 [Geyser setup and supported server versions](https://geysermc.org/wiki/geyser/supported-versions/)
 
 Geyser viewers receive a rear seat at the same passenger position as the

@@ -83,6 +83,7 @@ class RunnerFingerprintTest(unittest.TestCase):
             self.write('tools/' + name, 'initial runner input')
         self.write('platforms.json', '{}')
         self.write('project.json', '{"version":"1.0.0"}')
+        self.write('release/project.json', '{"version":"1.0.0"}')
         self.write('LICENSE', 'license fixture')
         self.write('bukkit/src/test/client/ClientProbe.java', 'initial standalone client probe input')
         self.write('forge/legacy/client-test/ClientChecks.java', 'initial legacy vanilla client probe input')

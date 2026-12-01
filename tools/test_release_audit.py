@@ -38,6 +38,8 @@ class ReleaseAuditTest(unittest.TestCase):
             "name": "Tandemount", "id": "tandemount", "version": "1.0.0", "group": "dev.eyecrasher",
             "author": "EyeCrasher", "license": "GPL-3.0-only", "github": "eyecrasher0/Tandemount",
         }))
+        (self.root / "release").mkdir()
+        (self.root / "release/project.json").write_text('{"version":"1.0.0"}')
         self.jar = self.root / "tandemount-forge-1.0.0+1.7.10.jar"
         self.write_jar()
         self.matrix = {"targets": [
@@ -150,11 +152,11 @@ class ReleaseAuditTest(unittest.TestCase):
     def test_missing_available_target_is_rejected(self):
         self.matrix["targets"][1]["platforms"]["forge"]["available"] = True
         self.save_matrix()
-        self.assert_failed("do not cover all requested available targets")
+        self.assert_failed("do not cover all required targets")
 
     def test_unavailable_target_claim_is_rejected(self):
         self.artifact["minecraft"].append("1.8.9")
-        self.assert_failed("Unavailable upstream targets")
+        self.assert_failed("Targets outside the release scope")
 
     def test_missing_native_result_stays_unverified(self):
         self.artifact["native_results"] = []
@@ -186,6 +188,98 @@ class ReleaseAuditTest(unittest.TestCase):
     def test_license_mismatch_is_rejected(self):
         (self.root / "LICENSE").write_text("different license")
         self.assert_failed("Packaged GPL-3.0 text")
+
+    def geyser_candidate(self):
+        version, game = "1.0.1", "1.20.5"
+        project_path = self.root / "project.json"
+        project = json.loads(project_path.read_bytes())
+        project_path.write_text(json.dumps({**project, "version": version}))
+        (self.root / "release/project.json").write_text(json.dumps({
+            "version": version, "geyser_targets": {version: {
+                "bukkit_minimum": game, "java_minecraft": "26.3",
+                "bukkit_platforms": ["paper"], "mod_platforms": ["fabric", "neoforge"],
+            }},
+        }))
+        target = next(t for t in self.matrix["targets"] if t["minecraft"] == game)
+        target["platforms"]["paper"] = {"available": True}
+        self.save_matrix()
+        path = self.root / "tandemount-bukkit-1.0.1+1.20.5.jar"
+        with zipfile.ZipFile(path, "w") as jar:
+            jar.writestr("AuditFixture.class", self.class_bytes)
+            jar.writestr("LICENSE", self.license)
+            jar.writestr("META-INF/MANIFEST.MF",
+                         "Manifest-Version: 1.0\nImplementation-Version: 1.0.1\n"
+                         "Tandemount-Minecraft-Target: 1.20.5\nTandemount-Loader: bukkit\n")
+            jar.writestr("plugin.yml", "name: Tandemount\nversion: 1.0.1\n"
+                         "main: dev.eyecrasher.tandemount.TandemountPlugin\n")
+        self.artifact.update(id="plugin-" + game, file=path.name, minecraft=[game], platforms=["paper"],
+                             sha256=digest(path))
+        self.manifest["release_version"] = version
+        server = {"minecraft": game, "platform": "paper", "build": "1",
+                  "launcher": "paper.jar", "launch_files": {"paper.jar": "a" * 64}}
+        self.report.update(minecraft=game, platform="paper", artifact_sha256=self.artifact["sha256"], server=server)
+        raw = self.evidence / "raw" / "java.json"
+        raw.write_text(json.dumps({"minecraft": game, "platform": "paper",
+                                   "artifact_sha256": self.artifact["sha256"], "server": server}))
+        self.report["raw_report_sha256"] = digest(raw)
+        raw.replace(raw.with_name(self.report["raw_report_sha256"] + ".json"))
+        capture = self.evidence / "raw" / "test.capture"
+        capture.write_bytes(b"fixture capture bytes")
+        capture_sha = digest(capture)
+        capture = capture.rename(capture.with_name(capture_sha + ".capture"))
+        geyser = {"schema": 1, "kind": "bedrock-protocol", "result": "pass", "network": "loopback",
+                  "minecraft": game, "platform": "paper", "artifact_sha256": self.artifact["sha256"],
+                  "server": server, "bridge": {"distribution": "geyser-spigot", "transport": "tcp",
+                                                "version": "2.12.1", "sha256": "b" * 64},
+                  "via_version": {"version": "5.9.2", "sha256": "c" * 64},
+                  "fixture_sha256": "d" * 64, "probe_sha256": "e" * 64, "client_sha256": "f" * 64,
+                  "packet_capture_sha256": capture_sha,
+                  "checks": {"bedrock-interaction-opens-rear-seat": True,
+                             "bedrock-client-receives-seat-and-rider-link": True,
+                             "bedrock-seat-follows-passenger-position": True,
+                             "bedrock-late-observer-receives-seat-and-rider-link": True,
+                             "bedrock-dismount-removes-seat-and-rider-link": True}}
+        return geyser, capture
+
+    def save_geyser_candidate(self, geyser=None):
+        proof = {"file": "paper-1.20.5.json", "raw_sha256": self.report["raw_report_sha256"]}
+        if geyser is not None:
+            raw = self.evidence / "raw" / "geyser.json"
+            raw.write_text(json.dumps(geyser))
+            sha = digest(raw)
+            raw.replace(raw.with_name(sha + ".json"))
+            proof["geyser_raw_sha256"] = sha
+            self.report.update(geyser=geyser, geyser_raw_sha256=sha)
+        report_path = self.evidence / proof["file"]
+        report_path.write_text(json.dumps(self.report))
+        self.artifact["native_results"] = [{**proof, "sha256": digest(report_path)}]
+
+    def test_geyser_release_needs_java_and_bedrock_on_its_exact_targets(self):
+        geyser, capture = self.geyser_candidate()
+        self.save_geyser_candidate()
+        self.assert_failed("Missing raw Geyser evidence")
+
+        self.save_geyser_candidate(geyser)
+        result = self.run_audit()
+        self.assertEqual(result["result"], "pass", result)
+        self.assertEqual(result["expected_targets"], 1)
+
+        capture.write_bytes(b"capture from another run")
+        self.assert_failed("Geyser packet capture hash mismatch")
+
+    def test_geyser_evidence_rejects_a_different_build_or_unobserved_dismount(self):
+        geyser, _ = self.geyser_candidate()
+        self.save_geyser_candidate({**geyser, "server": {**geyser["server"], "build": "2"}})
+        self.assert_failed("Geyser proof for the exact artifact and Java server")
+        unobserved = {**geyser["checks"], "bedrock-dismount-removes-seat-and-rider-link": False}
+        self.save_geyser_candidate({**geyser, "checks": unobserved})
+        self.assert_failed("Geyser packet checks must pass")
+
+    def test_geyser_spigot_below_current_protocol_needs_viaversion(self):
+        geyser, _ = self.geyser_candidate()
+        del geyser["via_version"]
+        self.save_geyser_candidate(geyser)
+        self.assert_failed("Geyser proof must identify the exact ViaVersion artifact")
 
 
 if __name__ == "__main__":

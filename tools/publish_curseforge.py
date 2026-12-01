@@ -15,7 +15,7 @@ import urllib.request
 import uuid
 
 import publish_modrinth
-from release_audit import DEFAULT_MANIFEST
+from project_metadata import release_manifest, release_project, release_state
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "https://minecraft.curseforge.com/api"
@@ -120,17 +120,21 @@ def write_state(path, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--plan", type=Path, default=ROOT / ".agents/release/plan.json")
-    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
-    parser.add_argument("--state", type=Path, default=ROOT / ".agents/release/curseforge-state.json")
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--state", type=Path)
     parser.add_argument("--mods-project-id", type=int, help="CurseForge Mods project created in the Authors Console")
     parser.add_argument("--plugins-project-id", type=int, help="CurseForge Bukkit Plugins project created in the Authors Console")
     parser.add_argument("--apply", action="store_true", help="Upload to the two explicitly supplied CurseForge projects")
     args = parser.parse_args()
     try:
+        project = release_project()
+        version = project["version"]
+        args.plan = args.plan or release_state(version) / "plan.json"
+        args.manifest = args.manifest or release_manifest(version)
+        args.state = args.state or release_state(version) / "curseforge-state.json"
         plan = json.loads(args.plan.read_text(encoding="utf-8"))
         matrix = json.loads((ROOT / "platforms.json").read_text(encoding="utf-8"))
-        project = json.loads((ROOT / "release/project.json").read_text(encoding="utf-8"))
         targets = publish_modrinth.validate_plan(plan, matrix, args.manifest, project)
         summary = {"mode": "apply" if args.apply else "dry-run", "entries": len(plan["entries"]),
                    "targets": targets,

@@ -19,13 +19,14 @@ final class PacketBridge {
 
     private static final class Session {
         final Player player;
-        final Object pipeline, handler, bedrockListener;
+        final Object pipeline, handler;
+        final BedrockSeats.Viewer bedrock;
         volatile boolean ready;
-        Session(Player player, Object pipeline, Object handler, Object bedrockListener) {
+        Session(Player player, Object pipeline, Object handler, BedrockSeats.Viewer bedrock) {
             this.player = player;
             this.pipeline = pipeline;
             this.handler = handler;
-            this.bedrockListener = bedrockListener;
+            this.bedrock = bedrock;
         }
     }
 
@@ -88,7 +89,6 @@ final class PacketBridge {
             }
         }
         if (listener == null) throw new NoSuchFieldException("Player packet listener");
-        final Object bedrockListener = bedrockSeats != null && bedrockSeats.isBedrock(id) ? listener : null;
         for (Field f : Reflect.fields(listener.getClass())) {
             String name = f.getType().getSimpleName();
             if (name.equals("NetworkManager") || name.equals("Connection")) {
@@ -101,6 +101,7 @@ final class PacketBridge {
         if (channel == null) throw new NoSuchFieldException("Player Netty channel");
         final Object pipeline = Reflect.call(channel, "pipeline");
         Object loop = Reflect.call(channel, "eventLoop");
+        final BedrockSeats.Viewer bedrock = bedrockSeats == null ? null : bedrockSeats.viewer(player, channel, (Executor) loop);
         final ClassLoader loader = channel.getClass().getClassLoader();
         final String prefix = channel.getClass().getName().startsWith("net.minecraft.util.") ? "net.minecraft.util.io.netty" : "io.netty";
         final Class<?> outbound = Class.forName(prefix + ".channel.ChannelOutboundHandler", true, loader);
@@ -115,13 +116,12 @@ final class PacketBridge {
                 Object[] forwarded = Arrays.copyOfRange(args, 1, args.length);
                 if (name.equals("write")) {
                     try {
-                        boolean bedrock = bedrockListener != null;
                         forwarded[0] = filter(id, forwarded[0], bedrock);
                         if (forwarded[0] == null) {
                             Reflect.call(args[2], "trySuccess");
                             return null;
                         }
-                        Object refresh = additionalPacket(forwarded[0], bedrock);
+                        Object refresh = additionalPacket(forwarded[0], bedrock != null);
                         if (refresh != null) {
                             // This handler may run after vanilla's bundle
                             // unpacker. Forward two native packets in order,
@@ -142,7 +142,7 @@ final class PacketBridge {
                 return null;
             }
         });
-        final Session session = new Session(player, pipeline, handler, bedrockListener);
+        final Session session = new Session(player, pipeline, handler, bedrock);
         Session previous = sessions.put(id, session);
         if (previous != null) uninstall(previous);
         Reflect.call(loop, "execute", new Runnable() {
@@ -156,8 +156,7 @@ final class PacketBridge {
                     if (names.contains("encoder")) Reflect.call(pipeline, "addAfter", "encoder", HANDLER, handler);
                     else if (names.contains("packet_handler")) Reflect.call(pipeline, "addBefore", "packet_handler", HANDLER, handler);
                     else throw new IllegalStateException("No upstream packet encoder in " + names);
-                    if (bedrockListener != null)
-                        bedrockSeats.connect(id, bedrockListener, Reflect.call(pipeline, "context", HANDLER));
+                    if (bedrock != null) bedrockSeats.connect(bedrock, Reflect.call(pipeline, "context", HANDLER));
                     session.ready = true;
                 } catch (Throwable e) { plugin.packetFailure(e); }
             }
@@ -169,7 +168,7 @@ final class PacketBridge {
         return session != null && session.player == player && session.ready;
     }
 
-    private Object filter(UUID viewer, Object packet, boolean bedrock) throws ReflectiveOperationException {
+    private Object filter(UUID viewer, Object packet, BedrockSeats.Viewer bedrock) throws ReflectiveOperationException {
         if (seatTypes.isEmpty()) return packet;
         String name = packet.getClass().getSimpleName();
         if (name.equals("PacketPlayOutSpawnEntityLiving")) {
@@ -203,7 +202,7 @@ final class PacketBridge {
                         if (!expanded) throw new NoSuchMethodException("Native bundle contents");
                     } else {
                         changed.add(filtered);
-                        Object refresh = additionalPacket(filtered, bedrock);
+                        Object refresh = additionalPacket(filtered, bedrock != null);
                         if (refresh != null) changed.add(refresh);
                     }
                 }
@@ -214,7 +213,7 @@ final class PacketBridge {
                 throw new NoSuchMethodException("Native bundle packet constructor");
             }
         }
-        if (bedrock) return bedrockSeats.project(viewer, packet);
+        if (bedrock != null) return bedrockSeats.project(bedrock, packet);
         return driverCarrierRotation == null ? packet : driverCarrierRotation.shorten(viewer, packet);
     }
 
@@ -236,8 +235,7 @@ final class PacketBridge {
         if (session != null && session.player == player && sessions.remove(id, session)) uninstall(session);
     }
     private void uninstall(Session session) {
-        if (session.bedrockListener != null)
-            bedrockSeats.disconnect(session.player.getUniqueId(), session.bedrockListener);
+        if (session.bedrock != null) bedrockSeats.disconnect(session.bedrock);
         final Object pipeline = session.pipeline;
         try {
             Object channel = Reflect.call(pipeline, "channel");

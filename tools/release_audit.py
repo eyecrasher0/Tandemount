@@ -11,10 +11,10 @@ import sys
 import tomllib
 import zipfile
 
-from project_metadata import artifact_name, metadata
+from geyser_evidence import valid_hash, verified_geyser
+from project_metadata import artifact_name, geyser_target, release_manifest, release_project, release_targets
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MANIFEST = ROOT / "build/release/latest-artifacts.json"
 REQUIRED_CHECKS = frozenset({
     "mount", "driver-control", "third-rider-rejected", "dismount",
     "cancelled-interaction", "cancelled-dismount", "permissions", "settings",
@@ -60,6 +60,7 @@ def child(root, relative):
 
 def portable_report(manifest_path, manifest, reports, result):
     return {"schema": 1, "name": "Tandemount", "source_commit": manifest["source_commit"],
+            "release_version": manifest["release_version"],
             "manifest_sha256": digest(manifest_path), "matrix_sha256": manifest["matrix_sha256"],
             "source_archive_sha256": manifest["source"]["sha256"], "result": result["result"],
             "visual_verification": "not-performed",
@@ -167,8 +168,8 @@ def descriptor_errors(path, family, target, version):
 def audit(root, matrix, manifest, evidence_root):
     errors = []
     not_applicable = []
-    expected = {(t["minecraft"], p) for t in matrix["targets"]
-                for p, state in t["platforms"].items() if state["available"]}
+    project = release_project(root)
+    expected = release_targets(matrix, project)
     if len(matrix["targets"]) != 38:
         errors.append("Expected exactly 38 requested Minecraft versions")
     if manifest.get("schema") != 1:
@@ -178,7 +179,7 @@ def audit(root, matrix, manifest, evidence_root):
     if manifest.get("name") != "Tandemount":
         errors.append("Release name must be Tandemount")
     by_version = {target["minecraft"]: target for target in matrix["targets"]}
-    version = metadata(root)["version"]
+    version = project["version"]
     if manifest.get("release_version") != version:
         errors.append("Manifest release version differs from project metadata")
     matrix_path = root / "platforms.json"
@@ -222,7 +223,7 @@ def audit(root, matrix, manifest, evidence_root):
                 errors.append(prefix + "Forge/NeoForge descriptor missing")
             invalid = pairs - expected
             if invalid:
-                errors.append(prefix + "Unavailable upstream targets: " + repr(sorted(invalid)))
+                errors.append(prefix + "Targets outside the release scope: " + repr(sorted(invalid)))
             versions = {mc for mc, _ in pairs}
             family = "plugin" if platforms <= PLUGIN_PLATFORMS else next(iter(platforms)) if len(platforms) == 1 else None
             if len(versions) != 1 or family not in {*MOD_PLATFORMS, "plugin"}:
@@ -244,9 +245,10 @@ def audit(root, matrix, manifest, evidence_root):
             for proof in artifact.get("native_results", []):
                 report_path = child(evidence_root, proof["file"])
                 raw_hash = proof["raw_sha256"]
-                if (not re.fullmatch(r"[0-9a-f]{64}", raw_hash)
-                        or digest(report_path) != proof["sha256"]
-                        or digest(evidence_root / "raw" / (raw_hash + ".json")) != raw_hash):
+                if not valid_hash(raw_hash):
+                    raise ValueError("Invalid raw native report hash")
+                raw_path = child(evidence_root / "raw", raw_hash + ".json")
+                if digest(report_path) != proof["sha256"] or digest(raw_path) != raw_hash:
                     raise ValueError("Native report or raw evidence hash mismatch")
                 report = json.loads(report_path.read_text())
                 if report.get("raw_report_sha256") != raw_hash:
@@ -270,6 +272,25 @@ def audit(root, matrix, manifest, evidence_root):
                 if absent or failed:
                     errors.append(prefix + f"Native checks incomplete for {pair}: missing={sorted(absent)}, failed={failed}")
                     continue
+                requirement = geyser_target(project, *pair)
+                if requirement:
+                    raw = json.loads(raw_path.read_bytes())
+                    if (not isinstance(raw, dict) or (raw.get("minecraft"), raw.get("platform")) != pair
+                            or raw.get("artifact_sha256", raw.get("sha256")) != artifact["sha256"]
+                            or raw.get("server") != report.get("server")):
+                        raise ValueError("Raw Java report names a different artifact or server")
+                    geyser_hash = proof.get("geyser_raw_sha256")
+                    if not valid_hash(geyser_hash) or geyser_hash != report.get("geyser_raw_sha256"):
+                        raise ValueError("Missing raw Geyser evidence hash for " + repr(pair))
+                    geyser_bytes = child(evidence_root / "raw", geyser_hash + ".json").read_bytes()
+                    if hashlib.sha256(geyser_bytes).hexdigest() != geyser_hash:
+                        raise ValueError("Raw Geyser evidence hash mismatch for " + repr(pair))
+                    geyser = verified_geyser(json.loads(geyser_bytes), report, requirement)
+                    if geyser != report.get("geyser"):
+                        raise ValueError("Portable Geyser evidence differs from the audited raw report")
+                    capture_hash = geyser["packet_capture_sha256"]
+                    if digest(child(evidence_root / "raw", capture_hash + ".capture")) != capture_hash:
+                        raise ValueError("Geyser packet capture hash mismatch")
                 not_applicable.extend({"minecraft": pair[0], "platform": pair[1],
                                        "check": key, "reason": report["not_applicable"][key]}
                                       for key, value in checks.items() if value == "not-applicable")
@@ -281,7 +302,7 @@ def audit(root, matrix, manifest, evidence_root):
             errors.append(prefix + str(error))
     missing = expected - declared
     if missing:
-        errors.append("Release artifacts do not cover all requested available targets: " + repr(sorted(missing)))
+        errors.append("Release artifacts do not cover all required targets: " + repr(sorted(missing)))
     return {
         "result": "pass" if not errors else "fail",
         "artifacts": len(artifacts), "expected_targets": len(expected),
@@ -294,12 +315,12 @@ def audit(root, matrix, manifest, evidence_root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     try:
-        manifest = args.manifest.resolve()
+        manifest = (args.manifest or release_manifest(release_project()["version"])).resolve()
         result = audit(ROOT, json.loads((ROOT / "platforms.json").read_text()),
                        json.loads(manifest.read_text()), args.evidence or manifest.parent / "native")
     except (OSError, ValueError, KeyError) as error:

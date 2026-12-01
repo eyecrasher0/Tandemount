@@ -54,7 +54,7 @@ resolved by choosing an arbitrary numeric ID.
 
 ## Modrinth
 
-The Modrinth publisher consumes the hash-bound `.agents/release/plan.json` and
+The Modrinth publisher consumes the hash-bound `.agents/release/<version>/plan.json` and
 uploads every exact game/platform version as a draft first. It records the
 `ai_content` disclosure for generated code and text, requests unlisted status,
 and verifies the SHA-512 reported for every uploaded JAR. A new project uses
@@ -74,7 +74,9 @@ With `MODRINTH_TOKEN` already present in the environment, `--apply` creates or
 resumes the project and uploads the audited files. The script refuses an
 incomplete audit, a dirty source tree, a changed source commit, a mismatched
 artifact, or a conflicting remote version. Its local resume record stays in
-ignored `.agents/release/`.
+ignored `.agents/release/<version>/`. The CurseForge upload ledger uses the
+same versioned directory. The publication plan stages each release under
+`dist/<version>/`.
 
 An existing project is checked through its actual [team membership](https://docs.modrinth.com/api/operations/getteammembers/),
 matching the authenticated user's immutable ID to an accepted owner. The
