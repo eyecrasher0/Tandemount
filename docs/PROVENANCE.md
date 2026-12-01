@@ -30,6 +30,13 @@ and `PositionPath` on 26.3.
 [Paper 1.20.5 entity tracking API](https://jd.papermc.io/paper/1.20.5/org/bukkit/entity/Entity.html#getTrackedBy()) ·
 [Official Minecraft 26.3 metadata](https://piston-meta.mojang.com/v1/packages/daeed026145a189ff7234dcd8ed5b916dc18fa9b/26.3.json)
 
+Stationary observers receive absolute seat snapshots to correct positions
+that Geyser clipped to the client's render distance at spawn. The native
+rear-seat passenger update detaches the projected rider before Geyser
+handles the player's next position packet.
+[Geyser spawn positioning](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/entity/type/Entity.java#L246-L294) ·
+[Geyser player position translator](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/translator/protocol/java/entity/player/JavaPlayerPositionTranslator.java#L46-L59)
+
 
 Tandemount was implemented independently after the owner's instruction to
 continue. Publication status is recorded in [PUBLICATION.md](PUBLICATION.md).

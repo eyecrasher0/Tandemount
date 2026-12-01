@@ -238,7 +238,8 @@ class ReleaseAuditTest(unittest.TestCase):
             return {"kind": kind, **fields}
 
         def session(client):
-            return event("SESSION", client=client, peer="127.0.0.1", transport="tcp", java_peer="127.0.0.1")
+            transport = {"transport": "tcp", "java_peer": "127.0.0.1"} if client == "java" else {"transport": "in-process"}
+            return event("SESSION", client=client, peer="127.0.0.1", **transport)
 
         def probe(phase, seat, **fields):
             return event("PROBE", phase=phase, horse=10, driver=11, rider=12, seat=seat, **fields)
@@ -247,7 +248,7 @@ class ReleaseAuditTest(unittest.TestCase):
             return event("CHECKPOINT", step=step, horse=10, driver=11, rider=12, seat=13, rider_xyz=[x, y, z])
 
         run = {"minecraft": game, "platform": "paper", "artifact_sha256": sha, "server": self.java["server"],
-               "bridge": {"distribution": "geyser-spigot", "transport": "tcp", "version": "2.12.1", "sha256": "b" * 64},
+               "bridge": {"distribution": "geyser-spigot", "transport": "in-process", "version": "2.12.1", "sha256": "b" * 64},
                "via_version": {"version": "5.9.2", "sha256": "c" * 64},
                "fixture_sha256": "d" * 64, "probe_sha256": "e" * 64, "client_sha256": "f" * 64}
         capture = {"schema": 1, "kind": "localhost-java-and-bedrock-protocol-probe", "run": run, "events": [
@@ -279,6 +280,15 @@ class ReleaseAuditTest(unittest.TestCase):
             event("PLAYER", client="late", id=201, name="FixtureRider"),
             event("STAND", client="late", id=240, xyz=[10, 71.1625, 2.5]),
             event("LINK", client="late", id=240, rider=201, action="mount"),
+            event("MOTION_START", horse=10, driver=11, rider=12, seat=13),
+            checkpoint(7, 4.75, 70.8125, 2.5),
+            event("MOVE", client="late", id=240, xyz=[4.75, 71.1625, 2.5]),
+            event("MOVE", client="late", id=240, xyz=[6.5, 71.0375, 2.75]),
+            checkpoint(14, 6.5, 70.6875, 2.75),
+            event("MOVE", client="late", id=240, xyz=[8.25, 71.1625, 2.5]),
+            checkpoint(21, 8.25, 70.8125, 2.5),
+            probe("moved", 13, rider_xyz=[10, 70.8125, 2.5]),
+            event("MOVE", client="late", id=240, xyz=[10, 71.1625, 2.5]),
             event("DISMOUNT", client="rider"),
             event("LINK", client="rider", id=110, rider=101, action="remove"),
             event("REMOVE", client="rider", id=110),
@@ -366,7 +376,7 @@ class ReleaseAuditTest(unittest.TestCase):
     def test_final_jump_or_late_playback_cannot_prove_intermediate_movement(self):
         capture = self.geyser_candidate()
         events = capture["events"]
-        moves = [event for event in events if event["kind"] == "MOVE"]
+        moves = [event for event in events if event["kind"] == "MOVE" and event["client"] == "rider"]
         jump = [event for event in events if event not in moves[:-1]]
         finish = next(i for i, event in enumerate(jump) if event.get("phase") == "moved")
         self.save_geyser_candidate({**capture, "events": jump})
@@ -382,6 +392,28 @@ class ReleaseAuditTest(unittest.TestCase):
                 next(event for event in shifted if event["kind"] == "MOVE")["xyz"][axis] += 0.25
                 self.save_geyser_candidate({**capture, "events": shifted})
                 self.assert_failed("following the passenger at each checkpoint")
+
+    def test_late_observer_must_receive_motion_for_its_linked_seat_before_dismount(self):
+        capture = self.geyser_candidate()
+        events = capture["events"]
+        motions = [i for i, event in enumerate(events) if event["kind"] == "MOTION_START"]
+        dismount = next(i for i, event in enumerate(events) if event["kind"] == "DISMOUNT")
+        self.save_geyser_candidate({**capture, "events": events[:motions[1]] + events[dismount:]})
+        self.assert_failed("missing an ordered MOTION_START event")
+        late_moves = [i for i, event in enumerate(events) if event["kind"] == "MOVE" and event["client"] == "late"]
+        shifted = copy.deepcopy(events)
+        shifted[late_moves[1]]["xyz"][1] += 0.25
+        rejected = {
+            "late observer sees no motion": [event for i, event in enumerate(events) if i not in late_moves],
+            "wrong client": [{**event, "client": "rider"} if i in late_moves else event for i, event in enumerate(events)],
+            "wrong actor": [{**event, "id": 241} if i in late_moves else event for i, event in enumerate(events)],
+            "wrong height": shifted,
+            "final position after dismount": events[:dismount - 1] + [events[dismount], events[dismount - 1]] + events[dismount + 1:],
+        }
+        for scenario, bad in rejected.items():
+            with self.subTest(scenario=scenario):
+                self.save_geyser_candidate({**capture, "events": bad})
+                self.assert_failed("late client's projected seat following the passenger at each checkpoint")
 
     def test_geyser_capture_must_match_executed_build_and_viaversion(self):
         capture = self.geyser_candidate()
@@ -402,6 +434,24 @@ class ReleaseAuditTest(unittest.TestCase):
         self.save_geyser_candidate(capture)
         self.assert_failed("requires loopback connections")
 
+    def test_bukkit_release_requires_direct_transport_for_both_bedrock_sessions(self):
+        capture = self.geyser_candidate()
+        target = ("geyser-spigot", True)
+        tcp = copy.deepcopy(capture)
+        tcp["run"]["bridge"]["transport"] = "tcp"
+        for event in tcp["events"]:
+            if event["kind"] == "SESSION":
+                event.update(transport="tcp", java_peer="127.0.0.1")
+        with self.assertRaisesRegex(ValueError, "require an in-process protocol capture"):
+            verified_geyser(json.dumps(tcp).encode(), self.java, target)
+        for client in ("rider", "late"):
+            with self.subTest(client=client):
+                mixed = copy.deepcopy(capture)
+                session = next(event for event in mixed["events"] if event["kind"] == "SESSION" and event["client"] == client)
+                session.update(transport="tcp", java_peer="127.0.0.1")
+                with self.assertRaisesRegex(ValueError, "missing an ordered SESSION event"):
+                    verified_geyser(json.dumps(mixed).encode(), self.java, target)
+
     def test_mod_geyser_requires_direct_transport_and_the_executed_fixture(self):
         for platform in ("fabric", "neoforge"):
             with self.subTest(platform=platform):
@@ -412,15 +462,13 @@ class ReleaseAuditTest(unittest.TestCase):
                 bridge = capture["run"]["bridge"]
                 bridge["distribution"] = "geyser-" + platform
                 target = (bridge["distribution"], False)
+                bridge["transport"] = "tcp"
                 with self.assertRaisesRegex(ValueError, "require an in-process protocol capture"):
                     verified_geyser(json.dumps(capture).encode(), self.java, target)
                 bridge["transport"] = "in-process"
                 with self.assertRaisesRegex(ValueError, "different mod fixture"):
                     verified_geyser(json.dumps(capture).encode(), self.java, target)
                 self.java["fixture_sha256"] = capture["run"]["fixture_sha256"]
-                for event in capture["events"]:
-                    if event["kind"] == "SESSION" and event["client"] != "java":
-                        event["transport"] = "in-process"
                 self.assertEqual(verified_geyser(json.dumps(capture).encode(), self.java, target)["result"], "pass")
 
     def test_stage_and_publish_bind_the_archive_and_recheck_the_capture(self):

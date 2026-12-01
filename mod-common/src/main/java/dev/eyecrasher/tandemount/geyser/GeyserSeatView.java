@@ -12,9 +12,12 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 public final class GeyserSeatView {
+    private static final long STATIONARY_REFRESH_NANOS = TimeUnit.SECONDS.toNanos(1);
+
     public static final class Seat {
         public final int id, horse, rider;
         public final int[] helpers;
@@ -39,6 +42,7 @@ public final class GeyserSeatView {
     private static final class Pairing {
         final Seat seat;
         volatile Position position;
+        volatile long lastUpdate;
 
         Pairing(Seat seat) { this.seat = seat; }
     }
@@ -77,17 +81,29 @@ public final class GeyserSeatView {
         Pairing actor = paired.get(seat.id), rider = playerPairing(seat.rider);
         if (actor == null || actor.seat != seat || rider == null) return;
         Position before = actor.position;
-        if (before != null && before.same(at)) return;
+        boolean stationary = before != null && before.same(at);
+        if (stationary && (player == seat.rider || !refreshDue(actor))) return;
         loop.execute(() -> {
             if (paired.get(seat.id) != actor || playerPairing(seat.rider) != rider
-                    || actor.position != before || helpers.get(seat.id) != seat) return;
+                    || actor.position != before || helpers.get(seat.id) != seat
+                    || stationary && !refreshDue(actor)) return;
             try {
-                sink.write(before == null ? Arrays.asList(packets.spawn(seat.id, seat.uuid, at), seat.metadata,
-                        packets.passengers(seat.id, seat.rider))
-                        : Collections.singletonList(packets.movement(seat.id, before, at)));
-                actor.position = at;
+                if (before == null) {
+                    sink.write(Arrays.asList(packets.spawn(seat.id, seat.uuid, at), seat.metadata,
+                            packets.passengers(seat.id, seat.rider)));
+                } else {
+                    Object update = stationary ? packets.absoluteMovement(seat.id, at)
+                            : packets.movement(seat.id, before, at);
+                    sink.write(Collections.singletonList(update));
+                }
+                actor.lastUpdate = System.nanoTime();
+                if (!stationary) actor.position = at;
             } catch (ReflectiveOperationException | RuntimeException failure) { error.accept(failure); }
         });
+    }
+
+    private static boolean refreshDue(Pairing actor) {
+        return System.nanoTime() - actor.lastUpdate >= STATIONARY_REFRESH_NANOS;
     }
 
     private Pairing playerPairing(int id) { return player == id ? self : paired.get(id); }
@@ -137,7 +153,12 @@ public final class GeyserSeatView {
         }
         if (helper != null) return;
         int vehicle = packets.mountVehicle(packet);
-        if (helpers.containsKey(vehicle)) return;
+        Seat seat = helpers.get(vehicle);
+        if (seat != null) {
+            if (vehicle == seat.id && !packets.hasPassenger(packet, seat.rider))
+                retire(paired.remove(vehicle), true, result);
+            return;
+        }
         Seat horse = horses.get(vehicle);
         result.add(horse == null ? packet : packets.hidePassenger(packet, vehicle, horse.helpers[0]));
     }

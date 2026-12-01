@@ -180,6 +180,11 @@ public final class GeyserSeatPackets {
         return packet.getClass() == mountsType ? mountId.getInt(packet) : -1;
     }
 
+    boolean hasPassenger(Object packet, int passenger) throws IllegalAccessException {
+        for (int id : (int[]) riders.get(packet)) if (id == passenger) return true;
+        return false;
+    }
+
     Object hidePassenger(Object packet, int vehicle, int hidden) throws ReflectiveOperationException {
         int[] original = (int[]) riders.get(packet);
         int[] visible = Arrays.stream(original).filter(id -> id != hidden).toArray();

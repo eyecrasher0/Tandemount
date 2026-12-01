@@ -73,16 +73,17 @@ def java_attachment(events, horse, driver, rider, seat):
     return False
 
 
-def verify_movement(events, actor, initial, checkpoints, motion, late):
-    end = [index for index, _ in checkpoints[1:]] + [late]
+def verify_movement(events, client, actor, initial, checkpoints, motion, end):
+    bounds = [index for index, _ in checkpoints[1:]] + [end]
     previous_move = previous_checkpoint = motion
     previous_position = initial
-    for (checkpoint, position), stop in zip(checkpoints, end):
+    for (checkpoint, position), stop in zip(checkpoints, bounds):
         move = next((index for index in range(max(previous_move, previous_checkpoint) + 1, stop)
-                     if events[index].get("kind") == "MOVE" and events[index].get("client") == "rider"
+                     if events[index].get("kind") == "MOVE" and events[index].get("client") == client
                      and events[index].get("id") == actor and seat_at(events[index], position)), None)
         if move is None or math.dist(previous_position, position) <= 1:
-            raise ValueError("Geyser capture must show the projected seat following the passenger at each checkpoint")
+            raise ValueError(f"Geyser capture must show the {client} client's projected seat "
+                             "following the passenger at each checkpoint")
         previous_move, previous_checkpoint, previous_position = move, checkpoint, position
 
 
@@ -124,6 +125,16 @@ def verify_events(events, bridge, via):
     seat = native_seat.get("seat")
     if type(seat) is not int or seat <= 0 or seat in ids.values():
         raise ValueError("Geyser capture needs a distinct native rear seat after the click")
+
+    def movement_checkpoints(start, stop=None):
+        points = []
+        checkpoint = start
+        for step in (7, 14, 21):
+            checkpoint, sample = find("CHECKPOINT", after=checkpoint, before=stop, step=step, seat=seat, **ids)
+            points.append((checkpoint, xyz(sample, "rider_xyz")))
+        moved, sample = find("PROBE", after=checkpoint, before=stop, phase="moved", seat=seat, **ids)
+        return points + [(moved, xyz(sample, "rider_xyz"))]
+
     mount, link = find("LINK", after=click, client="rider", action="mount", rider=own["id"])
     actor = link["id"]
     _, stand = find("STAND", after=click, before=mount, client="rider", id=actor)
@@ -135,15 +146,10 @@ def verify_events(events, bridge, via):
     motion, _ = find("MOTION_START", after=max(mounted, mount), seat=seat, **ids)
     if not java_attachment(events[click + 1:motion], seat=seat, **ids):
         raise ValueError("Geyser capture must show the native Java horse-root attachment with the driver first")
-    checkpoints = []
-    checkpoint = motion
-    for step in (7, 14, 21):
-        checkpoint, sample = find("CHECKPOINT", after=checkpoint, step=step, seat=seat, **ids)
-        checkpoints.append((checkpoint, xyz(sample, "rider_xyz")))
-    moved, native_moved = find("PROBE", after=checkpoint, phase="moved", seat=seat, **ids)
-    after = xyz(native_moved, "rider_xyz")
+    checkpoints = movement_checkpoints(motion)
+    moved, after = checkpoints[-1]
     late_client = session("late", moved, bridge["transport"])
-    verify_movement(events, actor, before, checkpoints + [(moved, after)], motion, late_client)
+    verify_movement(events, "rider", actor, before, checkpoints, motion, late_client)
     late_player, visible_rider = find("PLAYER", after=late_client, client="late", name=rider_name)
     late_mount, late_link = find("LINK", after=late_player, client="late", action="mount", rider=visible_rider["id"])
     late_actor = late_link["id"]
@@ -152,6 +158,9 @@ def verify_events(events, bridge, via):
             late_actor == visible_rider["id"] or not seat_at(late_stand, after)):
         raise ValueError("Geyser capture must show the late observer the same mounted position")
     dismount, _ = find("DISMOUNT", after=late_mount, client="rider")
+    late_motion, _ = find("MOTION_START", after=late_mount, before=dismount, seat=seat, **ids)
+    late_checkpoints = movement_checkpoints(late_motion, dismount)
+    verify_movement(events, "late", late_actor, after, late_checkpoints, late_motion, dismount)
     find("PROBE", after=dismount, phase="dismounted", seat=-1, **ids)
     for client, vehicle, rider in (("rider", actor, own["id"]), ("late", late_actor, visible_rider["id"])):
         unlink, _ = find("LINK", after=dismount, client=client, action="remove", id=vehicle, rider=rider)
@@ -170,11 +179,10 @@ def verified_geyser(capture_bytes, native, target):
         raise ValueError("Geyser capture names a different artifact or Java server")
     distribution, via_required = target
     bridge = run.get("bridge")
-    if (not versioned_artifact(bridge) or bridge.get("distribution") != distribution
-            or bridge.get("transport") not in ("tcp", "in-process")):
+    if not versioned_artifact(bridge) or bridge.get("distribution") != distribution:
         raise ValueError("Geyser capture must identify the exact local bridge")
-    if distribution != "geyser-spigot" and bridge["transport"] != "in-process":
-        raise ValueError("Geyser mod targets require an in-process protocol capture")
+    if bridge.get("transport") != "in-process":
+        raise ValueError("Geyser release targets require an in-process protocol capture")
     via = run.get("via_version")
     if (via_required or via is not None) and not versioned_artifact(via):
         raise ValueError("Geyser capture must identify the exact ViaVersion artifact below the native Java protocol")

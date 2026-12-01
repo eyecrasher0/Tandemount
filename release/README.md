@@ -95,6 +95,7 @@ the platform matrix. Run `tools/matrix_verify.py` with `--release-targets`
 and the existing mode and EULA options to produce the Java reports. Test the
 same Tandemount JAR and server build with the matching local Geyser using a
 Bedrock packet client in a disposable loopback world under `TANDEMOUNT_CACHE`.
+Use Geyser's in-process connection for every release target.
 Install ViaVersion for Geyser-Spigot below the native Java protocol.
 
 For Bukkit, build with `--fixture --minecraft <exact Geyser target>` or
@@ -110,9 +111,10 @@ interacts with the horse over the network. Use `state` to identify the assigned
 seat and confirm the rider joined. Capture the seat and rider link, use `move`
 to advance the horse, and compare received seat positions against the rear
 rider's recorded position. Join a late Bedrock observer after the movement
-checkpoint and verify it receives the same seat and link. Capture link
-removal and then seat removal on both Bedrock connections after the rider
-sends ordinary dismount input.
+checkpoint and verify it receives the same seat and link. Run `move` a second
+time after the observer receives the link and capture that observer's position
+packets. Capture link removal and then seat removal on both Bedrock
+connections after the rider sends ordinary dismount input.
 
 Write the packet probe's capture JSON to
 `.agents/release/1.0.1/geyser/<platform>-<minecraft>.json` or pass its directory
@@ -122,12 +124,11 @@ array. Record inputs when launching the run. Capture `minecraft`, `platform`,
 `artifact_sha256`, and the complete executed `server` identity matching the
 Java report. Set `run.bridge` to the loaded Geyser JAR's `distribution`
 (`geyser-spigot`, `geyser-fabric`, or `geyser-neoforge`), `transport`
-(`tcp` or `in-process`), `version`, and `sha256`. Include the loaded
+(`in-process`), `version`, and `sha256`. Include the loaded
 ViaVersion JAR's `version` and `sha256` in `run.via_version` when installed.
 Hash the files used by the fixture, probe, and Bedrock packet client as
 `run.fixture_sha256`, `run.probe_sha256`, and `run.client_sha256`.
-Fabric and NeoForge require direct Geyser connections and the same fixture
-JAR as the Java run.
+Fabric and NeoForge require the same fixture JAR as the Java run.
 
 Normalize observed log lines and packets into the ordered `events` array.
 Each record has a `kind` and the fields below. Use role names `java`,
@@ -137,9 +138,9 @@ without ports and positions are arrays of three block coordinates.
 | Kind | Observed fields |
 | --- | --- |
 | `START` | `geyser_version`, `via_version` (null when absent), `java_bind`, `bedrock_bind` |
-| `SESSION` | `client`, `transport`, `peer` and `java_peer` for TCP sessions |
+| `SESSION` | `client`, `transport` (`in-process` for `rider` and `late`, `tcp` for `java`), `peer`, and `java_peer` for the Java TCP session |
 | `PROBE` | `phase` (`ready`, `mounted`, `moved`, or `dismounted`) and native `horse`, `driver`, `rider`, and `seat` IDs. Include `rider_name` in the ready probe and `rider_xyz` in the mounted and moved probes. |
-| `MOTION_START` | Native `horse`, `driver`, `rider`, and `seat` IDs logged before the first movement step |
+| `MOTION_START` | Native `horse`, `driver`, `rider`, and `seat` IDs logged before the first step of each `move` command |
 | `CHECKPOINT` | The same native IDs, integer `step` (7, 14, or 21), and `rider_xyz` logged after the owner tick has positioned the rider |
 | `MOUNT` | `client: "java"`, native `vehicle` and `passengers` IDs from received packets |
 | `SELF`, `HORSE`, `CLICK` | `client: "rider"`, Bedrock `id` for self, received horse, or outgoing target respectively |
@@ -155,13 +156,15 @@ graph in this window must connect the horse to the rider through the native
 helpers and seat, with the driver in the horse's first passenger slot. Rows
 for different vehicles can arrive in any order.
 
-Keep the intermediate checkpoints and the final `moved` probe after step
-28. Each must match a later-in-sequence position packet for the same Bedrock
-actor. The matching packet must arrive between the preceding and following
-native checkpoints, using `MOTION_START` as the first boundary and the late
-session as the last. The test allows 1/16 block of position error on each
-axis. The Interaction actor is 0.35 blocks above the native rider's feet
-for Geyser's seat offset.
+For each `move` command, keep the intermediate checkpoints and the final
+`moved` probe after step 28. Match those points in order to position
+packets for the actor linked on that connection. The first series uses the
+rider's packets and ends before the late session. The second starts after
+the late observer receives its link, uses that observer's packets, and ends
+before dismount. Each matching packet must fall between the preceding and
+following native checkpoints, with `MOTION_START` as the first boundary.
+The test allows 1/16 block of position error on each axis. The Interaction
+actor is 0.35 blocks above the native rider's feet for Geyser's seat offset.
 
 The collector retains each capture by SHA-256 in the candidate's private
 `native/raw` directory. The audit derives Java and Bedrock checks from those
