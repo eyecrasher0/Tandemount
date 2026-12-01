@@ -249,7 +249,6 @@ public class TandemountPlugin extends JavaPlugin implements Listener, TabComplet
                 nativeAccess.attachment.create(ride);
                 packets.addBedrockSeat(ride);
                 nativeAccess.attachment.mount(ride);
-                packets.moveBedrockSeat(ride);
             } else {
                 nativeAccess.addSeat(horse, seat);
                 if (!nativeAccess.mount(seat, player) || player.getVehicle() != seat) { close(ride); return; }
