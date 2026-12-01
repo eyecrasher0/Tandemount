@@ -88,3 +88,15 @@ world; exact native verification remains a release requirement.
 On Paper 26.3, a horse's Nether portal transfer ends the second seat. The driver
 stays on the horse and the second player arrives unmounted at the portal exit,
 where they can join the horse again.
+
+## Bedrock Edition through Geyser
+
+Use the server build listed for your Minecraft release and platform. Tandemount
+1.0.1 supports a local Geyser instance on compatible Bukkit cores, and on the
+Fabric and NeoForge builds that have a matching Geyser mod. Geyser-Spigot uses
+ViaVersion on server versions older than the Java protocol supported by Geyser.
+[Geyser setup and supported server versions](https://geysermc.org/wiki/geyser/supported-versions/)
+
+Geyser viewers receive a rear seat at the same passenger position as the
+server's native attachment. Both players use the ordinary riding controls.
+The local server must expose the Geyser API to Tandemount for the seat projection.

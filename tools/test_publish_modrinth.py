@@ -18,6 +18,7 @@ class ModrinthPublishTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.project = json.loads((publish_modrinth.ROOT / "release/project.json").read_text())
+        cls.project["version"] = "1.0.0"
         cls.unpublished = {**cls.project, "published_batches": {}}
         cls.plan = {"tag": "tandemount-1.0.0", "source": {"file": "dist/candidate-source.zip"},
                     "verification": "dist/candidate-verification.json"}

@@ -50,7 +50,8 @@ public class TandemountPlugin extends JavaPlugin implements Listener, TabComplet
             for (final Player player : onlinePlayers()) scheduler.next(player, new Runnable() {
                 public void run() { if (player.isOnline()) install(player); }
             }, null);
-            getLogger().info("Tandemount 1.0.0 enabled; ordinary adult tamed saddled horses, server only.");
+            getLogger().info("Tandemount " + getDescription().getVersion()
+                    + " enabled; ordinary adult tamed saddled horses, server only.");
         } catch (Exception failure) {
             getLogger().severe("Tandemount could not initialize: " + failure.getClass().getSimpleName() + ": " + failure.getMessage());
             debug("Initialization details", failure);
@@ -246,7 +247,9 @@ public class TandemountPlugin extends JavaPlugin implements Listener, TabComplet
             packets.addSeat(seat.getEntityId(), nativeAccess.legacySeatType);
             if (nativeAccess.attachment != null) {
                 nativeAccess.attachment.create(ride);
+                packets.addBedrockSeat(ride);
                 nativeAccess.attachment.mount(ride);
+                packets.moveBedrockSeat(ride);
             } else {
                 nativeAccess.addSeat(horse, seat);
                 if (!nativeAccess.mount(seat, player) || player.getVehicle() != seat) { close(ride); return; }
@@ -312,7 +315,10 @@ public class TandemountPlugin extends JavaPlugin implements Listener, TabComplet
                     || ride.driver.isDead() || ride.rider.isDead() || ride.driver.getVehicle() != ride.horse
                     || ride.rider.getVehicle() != ride.seat || !ride.horse.getWorld().equals(ride.rider.getWorld())
                     || (nativeAccess.attachment != null && !nativeAccess.attachment.valid(ride))) { close(ride); return; }
-            if (nativeAccess.attachment != null) nativeAccess.attachment.place(ride);
+            if (nativeAccess.attachment != null) {
+                nativeAccess.attachment.place(ride);
+                packets.moveBedrockSeat(ride);
+            }
             else if (!nativeAccess.oldest) {
                 nativeAccess.place(ride.seat);
                 nativeAccess.broadcastSeatPose(ride.seat);

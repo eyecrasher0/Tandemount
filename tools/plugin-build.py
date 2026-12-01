@@ -48,6 +48,7 @@ def main():
         shutil.rmtree(classes)
     classes.mkdir()
     sources = sorted((ROOT / 'bukkit/src/main/java').rglob('*.java'))
+    sources += sorted((ROOT / 'mod-common/src/main/java/dev/eyecrasher/tandemount/geyser').glob('*.java'))
     if args.fixture:
         sources += sorted((ROOT / 'bukkit/src/test/java').rglob('*.java'))
     javac = str(args.java_home / 'bin/javac') if args.java_home else shutil.which('javac')

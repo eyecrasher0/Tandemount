@@ -708,6 +708,17 @@ def mapped_table(target, platform):
                 break
         if "h.earlyTransfer" not in table: raise ValueError("Exact native transfer guard unavailable: " + version)
     table["h.pairing"] = table["m.tracker.pairing"]
+    if version == "26.3" and platform in {"fabric", "neoforge"}:
+        for key, owner, name, parameters in (
+            ("geyserJoin", "PlayerList", "placeNewPlayer",
+             "net.minecraft.network.Connection,net.minecraft.server.level.ServerPlayer,net.minecraft.server.network.CommonListenerCookie"),
+            ("geyserSend", "Connection", "doSendPacket",
+             "net.minecraft.network.protocol.Packet,io.netty.channel.ChannelFutureListener,boolean"),
+        ):
+            member = methods.get((CLASSES[owner], name, parameters))
+            if not present(member):
+                raise ValueError("Exact Geyser connection hook unavailable: " + key)
+            table["h." + key] = mapped_member(member)
     dirty = methods.get((CLASSES["ServerEntity"], "sendDirtyEntityData", ""))
     if dirty is not None: table["h.dirtyData"] = mapped_member(dirty)
     table["attachment"] = ("scaled-native-chain" if "f.Attributes.SCALE" in table

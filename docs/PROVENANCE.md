@@ -1,5 +1,25 @@
 # Implementation provenance
 
+## Local Geyser rear-seat display
+
+The 26.3 projection originates in the owner-supplied Tandemount commit
+`450928df320664fe7b5df61e59460f09f82e1719`. It uses the public
+[Geyser player lookup API](https://geysermc.org/wiki/geyser/api/) and the
+[Geyser 2.12.1 translators](https://github.com/GeyserMC/Geyser/tree/4808a44/core/src/main/java/org/geysermc/geyser).
+Geyser displays a zero-size Interaction as an invisible armor stand.
+The projection keeps the native seat's entity ID and corrects the
+vertical offset of that translated actor.
+
+The Bukkit adapter recognizes the spawn, movement, and mount packet shapes
+in the supported native server distributions. It uses relative movement
+for the pre-position-sync protocol, the PositionMoveRotation record for
+intermediate servers, and PositionPath on 26.3. Older server tests use
+[ViaVersion](https://github.com/ViaVersion/ViaVersion) with Geyser-Spigot.
+The Fabric and NeoForge adapters use the exact 26.3 login and send hooks
+from the official server declarations. All adapters derive the seat position
+from the native passenger and preserve the native graph on Java connections.
+
+
 Tandemount was implemented independently after the owner's instruction to
 continue. Publication status is recorded in [PUBLICATION.md](PUBLICATION.md).
 

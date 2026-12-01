@@ -40,7 +40,8 @@ def attachment_runner_helpers():
 
 
 def sources(mode):
-    folders = ("mod-common/src", "fabric/src", "forge/src", "neoforge/src") if mode == "modern" else ("bukkit/src",)
+    folders = (("mod-common/src", "fabric/src", "forge/src", "neoforge/src") if mode == "modern"
+               else ("bukkit/src", "mod-common/src/main/java/dev/eyecrasher/tandemount/geyser"))
     files = [path for folder in folders for path in (ROOT / folder).rglob("*") if path.is_file()]
     names = (["modern-build.py", "modern-native.py", "modern-client.py", "vanilla_protocol.py", "runtime_storage.py"]
              if mode == "modern" else ["plugin-build.py", "plugin-runtime.py", "vanilla_protocol.py", "runtime_storage.py"])
