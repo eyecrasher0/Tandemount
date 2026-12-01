@@ -1,7 +1,8 @@
 # Release evidence
 
-`project.json` defines the project identity. `tools/collect_release.py` produces
-the release manifest from current compiled artifacts and native matrix records.
+The root `project.json` defines the project identity. `tools/collect_release.py`
+produces the release manifest from current compiled artifacts and native matrix
+records.
 After a complete audit, `build/release/<version>/latest-artifacts.json` points
 to the manifest alongside its reports under `build/release/<version>/candidates/`.
 Collection refuses changed source, changed raw reports, mismatched artifact
@@ -19,9 +20,9 @@ objects. This describes only the available pairs and avoids implying that a
 particular platform existed on every Minecraft release. A rectangular mod
 artifact may instead use `minecraft` and `platforms` lists.
 
-The collector reads `.agents/legacy-native-results.json` by default, the same
-path written by the legacy Forge runner. Run the gate before creating a
-publication plan:
+For releases that include legacy Forge, the collector defaults to
+`.agents/legacy-native-results.json`, the path written by the legacy runner.
+Collect and audit the candidate before creating a publication plan.
 
 ```sh
 python3 tools/collect_release.py
@@ -42,14 +43,16 @@ A changed JAR, runner, fixture, or report requires new native execution.
 The collector also emits `verification.json`, a portable public report with
 exact artifact hashes, native check names and outcomes, server identities,
 capability exceptions, and raw-report hashes. It excludes workstation paths,
-test player data, worlds, and downloaded game binaries. The publication plan
-stages this report with the source archive and checksums so the large local SDK
-cache can be removed after uploads have been verified.
+test player data, worlds, and downloaded game binaries. Run
+`python3 tools/publication_plan.py` with a clean source tree to stage the audited
+JARs, corresponding source archive, report, and checksums in `dist/<version>/`.
+The plan defaults to `.agents/release/<version>/plan.json`. Keep the candidate
+and its raw evidence through publication for re-audit.
 
-Each published 1.0.0 batch has corresponding source and verification
-assets. The publishers match those batches by JAR hash and platform. For an
-audited release plan, the publishers check the staged archive and report and
-verify the report covers every artifact's exact native targets.
+The publishers link each artifact to its corresponding source and verification
+assets. They match existing 1.0.0 batches by JAR hash, Minecraft version, and
+platforms. For a new release they use the staged archive and report, verifying
+coverage of every artifact's exact native targets.
 [Verified download table](../README.md#choose-your-server-build)
 
 Plugin mount evidence must include a real vanilla-client right-click packet,
@@ -90,16 +93,15 @@ exception. Actual rendered appearance remains a separate verification item.
 
 ## Geyser release evidence
 
-For 1.0.1, `release/project.json` selects the exact local Geyser targets from
-the platform matrix. Run `tools/matrix_verify.py` with `--release-targets`
-and the existing mode and EULA options to produce the Java reports. Test the
-same Tandemount JAR and server build with the matching local Geyser using a
-Bedrock packet client in a disposable loopback world under `TANDEMOUNT_CACHE`.
-Use Geyser's in-process connection for every release target.
-Install ViaVersion for Geyser-Spigot below the native Java protocol.
+For 1.0.1, `release/project.json` selects the local Geyser targets from the
+platform matrix. Run `tools/matrix_verify.py` with `--release-targets`
+and `--accept-eula` in both `--mode plugins` and `--mode modern` to produce the
+Java reports. Use the same Tandemount JAR and server build for the Bedrock
+packet capture, in a disposable loopback world under `TANDEMOUNT_CACHE`.
+[Local Geyser setup](../docs/INSTALL.md#bedrock-edition-through-geyser)
 
-For Bukkit, build with `--fixture --minecraft <exact Geyser target>` or
-`--fixture --all` and use the separate `tandemount-geyser-1.0.1-fixture.jar`.
+For Bukkit, run `tools/plugin-build.py` with `--fixture --minecraft <exact Geyser target>`
+or `--fixture --all` and use the separate `tandemount-geyser-<version>-fixture.jar`.
 Send `tmgeyser setup <driver> <rider>` and subsequent commands through
 the server console. On Fabric and NeoForge, install the separate modern fixture
 JAR, set `-Dtandemount.geysertest=true`, and supply each command in
@@ -113,11 +115,12 @@ to advance the horse, and compare received seat positions against the rear
 rider's recorded position. Join a late Bedrock observer after the movement
 checkpoint and verify it receives the same seat and link. Run `move` a second
 time after the observer receives the link and capture that observer's position
-packets. Capture link removal and then seat removal on both Bedrock
-connections after the rider sends ordinary dismount input.
+packets. After the rider sends ordinary dismount input, use `state` again to
+record the native dismount and keep capturing both Bedrock clients through
+seat cleanup.
 
 Write the packet probe's capture JSON to
-`.agents/release/1.0.1/geyser/<platform>-<minecraft>.json` or pass its directory
+`.agents/release/<version>/geyser/<platform>-<minecraft>.json` or pass its directory
 to `tools/collect_release.py --geyser`. Use schema `1`, kind
 `localhost-java-and-bedrock-protocol-probe`, a `run` object, and an `events`
 array. Record inputs when launching the run. Capture `minecraft`, `platform`,
@@ -166,9 +169,14 @@ following native checkpoints, with `MOTION_START` as the first boundary.
 The test allows 1/16 block of position error on each axis. The Interaction
 actor is 0.35 blocks above the native rider's feet for Geyser's seat offset.
 
-The collector retains each capture by SHA-256 in the candidate's private
-`native/raw` directory. The audit derives Java and Bedrock checks from those
-files. Both publishers re-audit the candidate and compare it to the staged
-`verification.json`, which carries the observed results and hashes. Keep
+On each Bedrock connection, keep the same seat link active from mount through
+movement until the dismount input. Capture the unlink with both actors present,
+then the seat actor's removal in the same session. The rider must stay unlinked
+on both connections for the rest of the capture.
+
+The collector retains both the raw Java reports and the Geyser captures by
+SHA-256 in the candidate's private `native/raw` directory. The audit derives
+Java and Bedrock checks from those files. Both publishers re-audit the candidate
+and compare it to the staged `verification.json` with its results and hashes. Keep
 captures, worlds, and the private runner in ignored test storage. Physical
 Bedrock client rendering requires separate visual evidence.

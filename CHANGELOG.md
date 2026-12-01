@@ -5,6 +5,7 @@
 - Show the rear rider to Bedrock players using a local Geyser installation.
   The server still manages the native horse, both riders, and the ordinary
   dismount and portal rules.
+  [Geyser setup and verified downloads](docs/INSTALL.md#bedrock-edition-through-geyser)
 - Send the projected seat to observers who enter tracking range mid-ride.
   The seat follows its passenger during the ride and retires on dismount.
 

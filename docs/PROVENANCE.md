@@ -21,22 +21,22 @@ Minecraft. Geyser uses MCProtocolLib 26.3-4 for both transports.
 
 The Bukkit adapter uses `Entity.getTrackedBy` in Spigot 1.20.5 and Paper to
 select viewers tracking the native seat and rider. Fabric and NeoForge use
-the 26.3 `ChunkMap` entity trackers and their native connections. The projection
-uses pairing packets to confirm each viewer's entity lifetime and takes every
-position from a native rider snapshot. Movement uses a relative delta or
-teleport on earlier protocols, `PositionMoveRotation` on intermediate versions,
-and `PositionPath` on 26.3.
+the 26.3 `ChunkMap` entity trackers and their native connections. Pairing
+packets establish which entities the viewer is tracking. The projected seat
+spawns and links to the rider on the first position sample from the native
+riding tick. Movement uses a relative delta or teleport on earlier protocols,
+`PositionMoveRotation` on intermediate versions, and `PositionPath` on 26.3.
 [Spigot 1.20.5 API sources](https://hub.spigotmc.org/nexus/content/repositories/snapshots/org/spigotmc/spigot-api/1.20.5-R0.1-SNAPSHOT/spigot-api-1.20.5-R0.1-20240429.101539-37-sources.jar) ·
 [Paper 1.20.5 entity tracking API](https://jd.papermc.io/paper/1.20.5/org/bukkit/entity/Entity.html#getTrackedBy()) ·
 [Official Minecraft 26.3 metadata](https://piston-meta.mojang.com/v1/packages/daeed026145a189ff7234dcd8ed5b916dc18fa9b/26.3.json)
 
 Stationary observers receive absolute seat snapshots to correct positions
-that Geyser clipped to the client's render distance at spawn. The native
-rear-seat passenger update detaches the projected rider before Geyser
-handles the player's next position packet.
+that Geyser clipped to the client's render distance at spawn. A native
+rear-seat passenger update that drops the rider triggers the projected unlink
+and actor removal. Geyser's player position translator consults the active
+vehicle link when it handles a player position packet.
 [Geyser spawn positioning](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/entity/type/Entity.java#L246-L294) ·
 [Geyser player position translator](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/translator/protocol/java/entity/player/JavaPlayerPositionTranslator.java#L46-L59)
-
 
 Tandemount was implemented independently after the owner's instruction to
 continue. Publication status is recorded in [PUBLICATION.md](PUBLICATION.md).
