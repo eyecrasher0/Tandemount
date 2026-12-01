@@ -157,14 +157,32 @@ def verify_events(events, bridge, via):
     if any(type(value) is not int or value <= 0 for value in (late_actor, visible_rider["id"])) or (
             late_actor == visible_rider["id"] or not seat_at(late_stand, after)):
         raise ValueError("Geyser capture must show the late observer the same mounted position")
-    dismount, _ = find("DISMOUNT", after=late_mount, client="rider")
+    dismount, _ = find("DISMOUNT", after=mount, client="rider")
     late_motion, _ = find("MOTION_START", after=late_mount, before=dismount, seat=seat, **ids)
     late_checkpoints = movement_checkpoints(late_motion, dismount)
     verify_movement(events, "late", late_actor, after, late_checkpoints, late_motion, dismount)
     find("PROBE", after=dismount, phase="dismounted", seat=-1, **ids)
-    for client, vehicle, rider in (("rider", actor, own["id"]), ("late", late_actor, visible_rider["id"])):
-        unlink, _ = find("LINK", after=dismount, client=client, action="remove", id=vehicle, rider=rider)
-        find("REMOVE", after=unlink, client=client, id=vehicle)
+    for client, linked, vehicle, rider in (
+        ("rider", mount, actor, own["id"]),
+        ("late", late_mount, late_actor, visible_rider["id"]),
+    ):
+        unlink, _ = find("LINK", after=linked, client=client, action="remove", id=vehicle, rider=rider)
+        if unlink < dismount:
+            raise ValueError(f"Geyser capture lost the {client} client's seat link before dismount")
+        removed, _ = find("REMOVE", after=unlink, client=client, id=vehicle)
+        for index, event in enumerate(events[linked + 1:], linked + 1):
+            if event.get("client") != client:
+                continue
+            kind = event.get("kind")
+            if kind == "SESSION" and index < removed:
+                raise ValueError(f"Geyser capture changed the {client} client's session before seat cleanup")
+            if kind == "REMOVE" and index < unlink and event.get("id") in (vehicle, rider):
+                raise ValueError(f"Geyser capture lost the {client} client's seat or rider before unlink")
+            if kind == "LINK" and event.get("action") == "mount" and event.get("rider") == rider:
+                if index > unlink:
+                    raise ValueError(f"Geyser capture reattached the {client} client's rider after unlink")
+                if event.get("id") != vehicle:
+                    raise ValueError(f"Geyser capture switched the {client} client's rider to another seat before unlink")
 
 
 def verified_geyser(capture_bytes, native, target):

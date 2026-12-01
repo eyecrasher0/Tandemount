@@ -356,6 +356,49 @@ class ReleaseAuditTest(unittest.TestCase):
         self.save_geyser_candidate({**capture, "events": new_events})
         self.assert_failed("missing an ordered REMOVE event")
 
+    def test_bedrock_link_must_survive_until_dismount_and_unlink_before_actor_removal(self):
+        capture = self.geyser_candidate()
+        events = capture["events"]
+        dismount = next(i for i, event in enumerate(events) if event["kind"] == "DISMOUNT")
+        for client, seat, passenger in (("rider", 110, 101), ("late", 240, 201)):
+            movement = next(i for i, event in enumerate(events) if event["kind"] == "MOVE" and event["client"] == client)
+            link = {"kind": "LINK", "client": client, "id": seat, "rider": passenger, "action": "mount"}
+            unlink = {**link, "action": "remove"}
+            remove_seat = {"kind": "REMOVE", "client": client, "id": seat}
+            session = next(event for event in events if event["kind"] == "SESSION" and event["client"] == client)
+            for at, unexpected, reason in (
+                (movement, unlink, f"lost the {client} client's seat link before dismount"),
+                (movement, remove_seat, f"lost the {client} client's seat or rider before unlink"),
+                (movement, {**remove_seat, "id": passenger}, f"lost the {client} client's seat or rider before unlink"),
+                (movement, {**link, "id": seat + 1}, f"switched the {client} client's rider to another seat"),
+                (movement, session, f"changed the {client} client's session before seat cleanup"),
+                (dismount + 1, remove_seat, f"lost the {client} client's seat or rider before unlink"),
+            ):
+                with self.subTest(client=client, unexpected=unexpected, at=at):
+                    self.save_geyser_candidate({**capture, "events": events[:at] + [unexpected] + events[at:]})
+                    self.assert_failed(reason)
+
+    def test_bedrock_rider_stays_unlinked_through_and_after_cleanup(self):
+        capture = self.geyser_candidate()
+        events = capture["events"]
+        for client, seat, passenger in (("rider", 110, 101), ("late", 240, 201)):
+            removed = next(i for i, event in enumerate(events) if event["kind"] == "REMOVE" and event["client"] == client)
+            for at, vehicle in ((removed, seat), (len(events), seat), (len(events), seat + 1)):
+                with self.subTest(client=client, at=at, vehicle=vehicle):
+                    reattach = [{"kind": "LINK", "client": client, "id": vehicle, "rider": passenger, "action": "mount"}]
+                    if at == len(events):
+                        reattach.insert(0, {"kind": "STAND", "client": client, "id": vehicle, "xyz": [10, 71.1625, 2.5]})
+                    self.save_geyser_candidate({**capture, "events": events[:at] + reattach + events[at:]})
+                    self.assert_failed(f"reattached the {client} client's rider after unlink")
+
+    def test_bedrock_observer_motion_must_precede_the_first_rider_dismount(self):
+        capture = self.geyser_candidate()
+        events = capture["events"]
+        first_movement = next(i for i, event in enumerate(events) if event["kind"] == "MOVE")
+        early = {"kind": "DISMOUNT", "client": "rider"}
+        self.save_geyser_candidate({**capture, "events": events[:first_movement] + [early] + events[first_movement:]})
+        self.assert_failed("missing an ordered MOTION_START event")
+
     def test_java_mount_uses_the_final_graph_before_motion(self):
         capture = self.geyser_candidate()
         events = capture["events"]
