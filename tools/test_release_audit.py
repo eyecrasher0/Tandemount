@@ -1,13 +1,23 @@
 """Exercise the release artifact/evidence contract with compiled fixture JARs."""
 
+from contextlib import redirect_stdout
 import copy
+import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
+import publication_plan
+import publish_modrinth
+import test_collect_release
+from geyser_evidence import verified_geyser
+from native_evidence import normalize
+from project_metadata import release_project
 from release_audit import REQUIRED_CHECKS, audit, child, digest
 from resolve_platforms import VERSIONS
 
@@ -215,71 +225,181 @@ class ReleaseAuditTest(unittest.TestCase):
         self.artifact.update(id="plugin-" + game, file=path.name, minecraft=[game], platforms=["paper"],
                              sha256=digest(path))
         self.manifest["release_version"] = version
-        server = {"minecraft": game, "platform": "paper", "build": "1",
-                  "launcher": "paper.jar", "launch_files": {"paper.jar": "a" * 64}}
-        self.report.update(minecraft=game, platform="paper", artifact_sha256=self.artifact["sha256"], server=server)
-        raw = self.evidence / "raw" / "java.json"
-        raw.write_text(json.dumps({"minecraft": game, "platform": "paper",
-                                   "artifact_sha256": self.artifact["sha256"], "server": server}))
-        self.report["raw_report_sha256"] = digest(raw)
-        raw.replace(raw.with_name(self.report["raw_report_sha256"] + ".json"))
-        capture = self.evidence / "raw" / "test.capture"
-        capture.write_bytes(b"fixture capture bytes")
-        capture_sha = digest(capture)
-        capture = capture.rename(capture.with_name(capture_sha + ".capture"))
-        geyser = {"schema": 1, "kind": "bedrock-protocol", "result": "pass", "network": "loopback",
-                  "minecraft": game, "platform": "paper", "artifact_sha256": self.artifact["sha256"],
-                  "server": server, "bridge": {"distribution": "geyser-spigot", "transport": "tcp",
-                                                "version": "2.12.1", "sha256": "b" * 64},
-                  "via_version": {"version": "5.9.2", "sha256": "c" * 64},
-                  "fixture_sha256": "d" * 64, "probe_sha256": "e" * 64, "client_sha256": "f" * 64,
-                  "packet_capture_sha256": capture_sha,
-                  "checks": {"bedrock-interaction-opens-rear-seat": True,
-                             "bedrock-client-receives-seat-and-rider-link": True,
-                             "bedrock-seat-follows-passenger-position": True,
-                             "bedrock-late-observer-receives-seat-and-rider-link": True,
-                             "bedrock-dismount-removes-seat-and-rider-link": True}}
-        return geyser, capture
+        fixture = test_collect_release.NativeCollectionTest()
+        self.java = fixture.plugin(game)
+        sha = self.artifact["sha256"]
+        self.java.update(artifact_sha256=sha, official_client_attachment=fixture.proof(game, sha))
+        self.report = normalize(self.java, "plugin")
 
-    def save_geyser_candidate(self, geyser=None):
-        proof = {"file": "paper-1.20.5.json", "raw_sha256": self.report["raw_report_sha256"]}
-        if geyser is not None:
+        def event(kind, **fields):
+            return {"kind": kind, **fields}
+
+        def session(client):
+            return event("SESSION", client=client, peer="127.0.0.1", transport="tcp", java_peer="127.0.0.1")
+
+        def probe(phase, seat, **fields):
+            return event("PROBE", phase=phase, horse=10, driver=11, rider=12, seat=seat, **fields)
+
+        run = {"minecraft": game, "platform": "paper", "artifact_sha256": sha, "server": self.java["server"],
+               "bridge": {"distribution": "geyser-spigot", "transport": "tcp", "version": "2.12.1", "sha256": "b" * 64},
+               "via_version": {"version": "5.9.2", "sha256": "c" * 64},
+               "fixture_sha256": "d" * 64, "probe_sha256": "e" * 64, "client_sha256": "f" * 64}
+        capture = {"schema": 1, "kind": "localhost-java-and-bedrock-protocol-probe", "run": run, "events": [
+            event("START", geyser_version="2.12.1", via_version="5.9.2", java_bind="127.0.0.1", bedrock_bind="127.0.0.1"),
+            session("java"),
+            session("rider"),
+            event("SELF", client="rider", id=101),
+            event("HORSE", client="rider", id=102),
+            event("MOUNT", client="java", vehicle=10, passengers=[11]),
+            probe("ready", -1, rider_name="FixtureRider"),
+            event("CLICK", client="rider", id=102),
+            event("MOUNT", client="java", vehicle=13, passengers=[12]),
+            probe("mounted", 13, rider_xyz=[3, 70.8125, 2.5]),
+            event("STAND", client="rider", id=110, xyz=[3, 71.1625, 2.5]),
+            event("LINK", client="rider", id=110, rider=101, action="mount"),
+            event("MOVE", client="rider", id=110, xyz=[10, 71.1625, 2.5]),
+            probe("moved", 13, rider_xyz=[10, 70.8125, 2.5]),
+            session("late"),
+            event("PLAYER", client="late", id=201, name="FixtureRider"),
+            event("STAND", client="late", id=240, xyz=[10, 71.1625, 2.5]),
+            event("LINK", client="late", id=240, rider=201, action="mount"),
+            event("DISMOUNT", client="rider"),
+            event("LINK", client="rider", id=110, rider=101, action="remove"),
+            event("REMOVE", client="rider", id=110),
+            event("LINK", client="late", id=240, rider=201, action="remove"),
+            event("REMOVE", client="late", id=240),
+            probe("dismounted", -1),
+        ]}
+        self.geyser = verified_geyser(json.dumps(capture).encode(), self.java, ("geyser-spigot", True))
+        return capture
+
+    def save_geyser_candidate(self, capture=None):
+        raw = self.evidence / "raw" / "java.json"
+        raw.write_text(json.dumps(self.java))
+        java_hash = digest(raw)
+        raw.replace(raw.with_name(java_hash + ".json"))
+        self.report["raw_report_sha256"] = java_hash
+        proof = {"file": "paper-1.20.5.json", "raw_sha256": java_hash}
+        capture_path = None
+        if capture is not None:
             raw = self.evidence / "raw" / "geyser.json"
-            raw.write_text(json.dumps(geyser))
+            raw.write_text(json.dumps(capture))
             sha = digest(raw)
-            raw.replace(raw.with_name(sha + ".json"))
+            capture_path = raw.replace(raw.with_name(sha + ".json"))
             proof["geyser_raw_sha256"] = sha
-            self.report.update(geyser=geyser, geyser_raw_sha256=sha)
+            self.report["geyser"] = {**self.geyser, "packet_capture_sha256": sha}
         report_path = self.evidence / proof["file"]
         report_path.write_text(json.dumps(self.report))
         self.artifact["native_results"] = [{**proof, "sha256": digest(report_path)}]
+        return capture_path
 
     def test_geyser_release_needs_java_and_bedrock_on_its_exact_targets(self):
-        geyser, capture = self.geyser_candidate()
+        capture = self.geyser_candidate()
         self.save_geyser_candidate()
         self.assert_failed("Missing raw Geyser evidence")
-
-        self.save_geyser_candidate(geyser)
+        trace = self.save_geyser_candidate(capture)
         result = self.run_audit()
         self.assertEqual(result["result"], "pass", result)
         self.assertEqual(result["expected_targets"], 1)
+        trace.write_bytes(b"replacement capture")
+        self.assert_failed("Raw Geyser evidence hash mismatch")
 
-        capture.write_bytes(b"capture from another run")
-        self.assert_failed("Geyser packet capture hash mismatch")
+    def test_identity_only_java_report_cannot_supply_passing_checks(self):
+        capture = self.geyser_candidate()
+        self.java = {key: self.java[key] for key in ("minecraft", "platform", "artifact_sha256", "server")}
+        self.save_geyser_candidate(capture)
+        self.assert_failed("Raw Java report does not establish the audited Java checks")
 
-    def test_geyser_evidence_rejects_a_different_build_or_unobserved_dismount(self):
-        geyser, _ = self.geyser_candidate()
-        self.save_geyser_candidate({**geyser, "server": {**geyser["server"], "build": "2"}})
-        self.assert_failed("Geyser proof for the exact artifact and Java server")
-        unobserved = {**geyser["checks"], "bedrock-dismount-removes-seat-and-rider-link": False}
-        self.save_geyser_candidate({**geyser, "checks": unobserved})
-        self.assert_failed("Geyser packet checks must pass")
+    def test_pass_summary_cannot_cover_a_failed_capture(self):
+        capture = self.geyser_candidate()
+        for missing in ("CLICK", "MOVE", "DISMOUNT", "REMOVE"):
+            with self.subTest(missing=missing):
+                filtered = [event for event in capture["events"] if event["kind"] != missing]
+                self.save_geyser_candidate({**capture, "events": filtered})
+                self.assert_failed("Geyser capture")
+        new_events = copy.deepcopy(capture["events"])
+        next(event for event in new_events if event["kind"] == "MOVE")["xyz"][2] += 0.25
+        self.save_geyser_candidate({**capture, "events": new_events})
+        self.assert_failed("seat following the passenger")
+        new_events = copy.deepcopy(capture["events"])
+        late_remove = next(i for i, event in enumerate(new_events) if event["kind"] == "REMOVE" and event["client"] == "late")
+        new_events[late_remove - 1], new_events[late_remove] = new_events[late_remove], new_events[late_remove - 1]
+        self.save_geyser_candidate({**capture, "events": new_events})
+        self.assert_failed("missing an ordered REMOVE event")
 
-    def test_geyser_spigot_below_current_protocol_needs_viaversion(self):
-        geyser, _ = self.geyser_candidate()
-        del geyser["via_version"]
-        self.save_geyser_candidate(geyser)
-        self.assert_failed("Geyser proof must identify the exact ViaVersion artifact")
+    def test_geyser_capture_must_match_executed_build_and_viaversion(self):
+        capture = self.geyser_candidate()
+        run = capture["run"]
+        self.save_geyser_candidate({**capture, "run": {**run, "server": {**run["server"], "build": "another"}}})
+        self.assert_failed("Geyser capture names a different artifact or Java server")
+        del run["via_version"]
+        self.save_geyser_candidate(capture)
+        self.assert_failed("Geyser capture must identify the exact ViaVersion artifact")
+
+    def test_geyser_requires_matching_startup_and_loopback_session(self):
+        capture = self.geyser_candidate()
+        capture["events"][0]["geyser_version"] = "different"
+        self.save_geyser_candidate(capture)
+        self.assert_failed("missing an ordered START event")
+        capture["events"][0]["geyser_version"] = capture["run"]["bridge"]["version"]
+        capture["events"][2]["peer"] = "192.0.2.1"
+        self.save_geyser_candidate(capture)
+        self.assert_failed("requires loopback connections")
+
+    def test_mod_geyser_requires_direct_transport_and_the_executed_fixture(self):
+        for platform in ("fabric", "neoforge"):
+            with self.subTest(platform=platform):
+                capture = self.geyser_candidate()
+                self.java.update(minecraft="26.3", platform=platform,
+                                 server={**self.java["server"], "minecraft": "26.3", "platform": platform})
+                capture["run"].update(minecraft="26.3", platform=platform, server=self.java["server"])
+                bridge = capture["run"]["bridge"]
+                bridge["distribution"] = "geyser-" + platform
+                target = (bridge["distribution"], False)
+                with self.assertRaisesRegex(ValueError, "require an in-process protocol capture"):
+                    verified_geyser(json.dumps(capture).encode(), self.java, target)
+                bridge["transport"] = "in-process"
+                with self.assertRaisesRegex(ValueError, "different mod fixture"):
+                    verified_geyser(json.dumps(capture).encode(), self.java, target)
+                self.java["fixture_sha256"] = capture["run"]["fixture_sha256"]
+                for event in capture["events"]:
+                    if event["kind"] == "SESSION" and event["client"] != "java":
+                        event["transport"] = "in-process"
+                self.assertEqual(verified_geyser(json.dumps(capture).encode(), self.java, target)["result"], "pass")
+
+    def test_stage_and_publish_bind_the_archive_and_recheck_the_capture(self):
+        capture = self.save_geyser_candidate(self.geyser_candidate())
+        archive = self.root / "Tandemount-1.0.1-source.zip"
+        with zipfile.ZipFile(archive, "w") as source:
+            source.writestr("Tandemount-1.0.1/LICENSE", self.license)
+        commit = self.manifest["source_commit"]
+        self.manifest["source"] = {"file": archive.name, "version": "1.0.1", "sha256": digest(archive),
+                                   "source_commit": commit}
+        manifest = self.root / "artifacts.json"
+        manifest.write_text(json.dumps(self.manifest))
+        dist = self.root / "dist" / "1.0.1"
+        previous = dist.parent / "1.0.0"
+        previous.mkdir(parents=True)
+        (previous / "SHA256SUMS").write_text("historical checksums")
+        plan_file = self.root / "plan.json"
+        args = ["publication_plan.py", "--manifest", str(manifest), "--evidence", str(self.evidence), "--output",
+                str(plan_file), "--dist", str(dist)]
+        project = release_project(self.root)
+        with (patch("publication_plan.ROOT", self.root), patch("publication_plan.release_project", return_value=project),
+              patch.object(sys, "argv", args), patch("publication_plan.subprocess.check_output", side_effect=["", commit]),
+              redirect_stdout(io.StringIO())):
+            publication_plan.main()
+        plan = json.loads(plan_file.read_bytes())
+        self.assertEqual(Path(plan["source"]["file"]).read_bytes(), archive.read_bytes())
+        self.assertEqual(plan["source"]["sha256"], digest(archive))
+        self.assertIn(digest(archive) + "  " + archive.name, (dist / "SHA256SUMS").read_text().splitlines())
+        self.assertEqual((previous / "SHA256SUMS").read_text(), "historical checksums")
+        with (patch("publish_modrinth.ROOT", self.root),
+              patch("publish_modrinth.subprocess.check_output", side_effect=[commit, "", commit, ""])):
+            self.assertEqual(publish_modrinth.validate_plan(plan, self.matrix, manifest, project), 1)
+            capture.unlink()
+            with self.assertRaisesRegex(ValueError, "Release evidence failed re-audit"):
+                publish_modrinth.validate_plan(plan, self.matrix, manifest, project)
 
 
 if __name__ == "__main__":

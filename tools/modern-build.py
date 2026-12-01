@@ -721,7 +721,10 @@ def mapped_table(target, platform):
             table["h." + key] = mapped_member(member)
         for key, owner, field in (
             ("TrackedEntity.seenBy", "net.minecraft.server.level.ChunkMap$TrackedEntity", "seenBy"),
+            ("TrackedEntity.chunkMap", "net.minecraft.server.level.ChunkMap$TrackedEntity", "this$0"),
+            ("ChunkMap.entityMap", "net.minecraft.server.level.ChunkMap", "entityMap"),
             ("ServerCommonPacketListenerImpl.connection", "net.minecraft.server.network.ServerCommonPacketListenerImpl", "connection"),
+            ("EntityType.PLAYER", "net.minecraft.world.entity.EntityTypes", "PLAYER"),
         ):
             table["f." + key] = mapped_member(fields[(owner, field)], True)
     dirty = methods.get((CLASSES["ServerEntity"], "sendDirtyEntityData", ""))

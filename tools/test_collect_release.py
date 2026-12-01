@@ -4,7 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from collect_release import MODERN, MOD_ATTACHMENT, PLUGIN, PLUGIN_ATTACHMENT, legacy_fixture_digest, normalize
+from legacy_evidence import legacy_fixture_digest
+from native_evidence import FINAL_SETTINGS, MODERN, MOD_ATTACHMENT, PLUGIN, PLUGIN_ATTACHMENT, normalize
 
 
 class NativeCollectionTest(unittest.TestCase):
@@ -67,7 +68,6 @@ class NativeCollectionTest(unittest.TestCase):
                 self.assertEqual(normalize(raw, "modern")["result"], "fail")
 
     def test_mod_numeric_settings_do_not_prove_new_defaults_or_working_click_controls(self):
-        from collect_release import FINAL_SETTINGS
         for name in FINAL_SETTINGS:
             with self.subTest(assertion=name):
                 raw = self.modern()

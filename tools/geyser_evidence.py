@@ -1,5 +1,9 @@
-"""Validate the report emitted by a local Geyser Bedrock packet probe."""
+"""Derive release checks from a retained Geyser protocol capture."""
 
+import hashlib
+import ipaddress
+import json
+import math
 import re
 
 
@@ -21,30 +25,119 @@ def versioned_artifact(record):
             and isinstance(record.get("version"), str) and bool(record["version"].strip()))
 
 
-def verified_geyser(report, native, target):
-    identity = ("minecraft", "platform", "artifact_sha256", "server")
-    if (not isinstance(report, dict) or report.get("schema") != 1
-            or report.get("kind") != "bedrock-protocol" or report.get("result") != "pass"
-            or any(report.get(key) != native[key] for key in identity)
-            or not isinstance(report.get("server"), dict)):
-        raise ValueError("Missing passing Geyser proof for the exact artifact and Java server")
+def loopback(address):
+    return isinstance(address, str) and ipaddress.ip_address(address).is_loopback
+
+
+def xyz(event, field):
+    values = event.get(field)
+    if (not isinstance(values, list) or len(values) != 3
+            or any(type(value) not in (float, int) or not -4e7 < value < 4e7 for value in values)):
+        raise ValueError("Geyser capture needs three finite coordinates for " + field)
+    return values
+
+
+def seat_at(event, rider):
+    expected = (rider[0], rider[1] + 0.35, rider[2])
+    return all(abs(actual - target) <= 1/16 for actual, target in zip(xyz(event, "xyz"), expected))
+
+
+def verify_events(events, bridge, via):
+    if not isinstance(events, list) or any(not isinstance(event, dict) for event in events):
+        raise ValueError("Geyser capture needs ordered protocol events")
+
+    def find(kind, after=-1, before=None, **fields):
+        stop = len(events) if before is None else before
+        for index in range(after + 1, stop):
+            event = events[index]
+            if event.get("kind") == kind and all(event.get(key) == value for key, value in fields.items()):
+                return index, event
+        raise ValueError("Geyser capture is missing an ordered " + kind + " event")
+
+    def session(client, after, transport):
+        index, event = find("SESSION", after=after, client=client, transport=transport)
+        if not loopback(event.get("peer")) or transport == "tcp" and not loopback(event.get("java_peer")):
+            raise ValueError("Geyser capture requires loopback connections")
+        return index
+
+    start, startup = find("START", geyser_version=bridge["version"], via_version=via["version"] if via else None)
+    if not loopback(startup.get("java_bind")) or not loopback(startup.get("bedrock_bind")):
+        raise ValueError("Geyser capture requires loopback listeners")
+    native_client = session("java", start, "tcp")
+    bedrock_client = session("rider", start, bridge["transport"])
+    self_index, own = find("SELF", after=bedrock_client, client="rider")
+    horse_index, horse = find("HORSE", after=self_index, client="rider")
+    ready, initial = find("PROBE", after=max(native_client, self_index), phase="ready", seat=-1)
+    ids = {key: initial.get(key) for key in ("horse", "driver", "rider")}
+    if any(type(value) is not int or value <= 0 for value in ids.values()) or len(set(ids.values())) != 3:
+        raise ValueError("Geyser capture needs distinct native horse, driver, and rider IDs")
+    rider_name = initial.get("rider_name")
+    if not isinstance(rider_name, str) or not rider_name.strip():
+        raise ValueError("Geyser capture must identify the fixture rider")
+    driver_mount, _ = find("MOUNT", after=native_client, client="java", vehicle=ids["horse"], passengers=[ids["driver"]])
+    click, _ = find("CLICK", after=max(ready, horse_index, driver_mount), client="rider", id=horse["id"])
+    mounted, native_seat = find("PROBE", after=click, phase="mounted", **ids)
+    seat = native_seat.get("seat")
+    if type(seat) is not int or seat <= 0 or seat in ids.values():
+        raise ValueError("Geyser capture needs a distinct native rear seat after the click")
+    java_mount, _ = find("MOUNT", after=click, client="java", vehicle=seat, passengers=[ids["rider"]])
+    mount, link = find("LINK", after=click, client="rider", action="mount", rider=own["id"])
+    actor = link["id"]
+    _, stand = find("STAND", after=click, before=mount, client="rider", id=actor)
+    if any(type(value) is not int or value <= 0 for value in (actor, horse["id"], own["id"])) or len({actor, horse["id"], own["id"]}) != 3:
+        raise ValueError("Geyser capture needs distinct Bedrock horse, rider, and seat IDs")
+    before = xyz(native_seat, "rider_xyz")
+    moved, native_moved = find("PROBE", after=max(java_mount, mounted, mount), phase="moved", seat=seat, **ids)
+    after = xyz(native_moved, "rider_xyz")
+    late_client = session("late", moved, bridge["transport"])
+    if not seat_at(stand, before) or math.dist(before, after) <= 1 or not any(
+            event.get("kind") == "MOVE" and event.get("client") == "rider" and event.get("id") == actor
+            and seat_at(event, after) for event in events[mount + 1:late_client]):
+        raise ValueError("Geyser capture must show the projected seat following the passenger")
+    late_player, visible_rider = find("PLAYER", after=late_client, client="late", name=rider_name)
+    late_mount, late_link = find("LINK", after=late_player, client="late", action="mount", rider=visible_rider["id"])
+    late_actor = late_link["id"]
+    _, late_stand = find("STAND", after=late_client, before=late_mount, client="late", id=late_actor)
+    if any(type(value) is not int or value <= 0 for value in (late_actor, visible_rider["id"])) or (
+            late_actor == visible_rider["id"] or not seat_at(late_stand, after)):
+        raise ValueError("Geyser capture must show the late observer the same mounted position")
+    dismount, _ = find("DISMOUNT", after=late_mount, client="rider")
+    find("PROBE", after=dismount, phase="dismounted", seat=-1, **ids)
+    for client, vehicle, rider in (("rider", actor, own["id"]), ("late", late_actor, visible_rider["id"])):
+        unlink, _ = find("LINK", after=dismount, client=client, action="remove", id=vehicle, rider=rider)
+        find("REMOVE", after=unlink, client=client, id=vehicle)
+
+
+def verified_geyser(capture_bytes, native, target):
+    capture = json.loads(capture_bytes)
+    if (not isinstance(capture, dict) or capture.get("schema") != 1
+            or capture.get("kind") != "localhost-java-and-bedrock-protocol-probe"):
+        raise ValueError("Missing structured Geyser protocol capture")
+    expected = {key: native[key] for key in ("minecraft", "platform", "server")}
+    expected["artifact_sha256"] = native.get("artifact_sha256", native.get("sha256"))
+    run = capture.get("run")
+    if not isinstance(run, dict) or any(run.get(key) != expected[key] for key in expected):
+        raise ValueError("Geyser capture names a different artifact or Java server")
     distribution, via_required = target
-    bridge = report.get("bridge")
+    bridge = run.get("bridge")
     if (not versioned_artifact(bridge) or bridge.get("distribution") != distribution
-            or bridge.get("transport") not in ("tcp", "in-process") or report.get("network") != "loopback"):
-        raise ValueError("Geyser proof must identify the exact local bridge")
-    via = report.get("via_version")
+            or bridge.get("transport") not in ("tcp", "in-process")):
+        raise ValueError("Geyser capture must identify the exact local bridge")
+    if distribution != "geyser-spigot" and bridge["transport"] != "in-process":
+        raise ValueError("Geyser mod targets require an in-process protocol capture")
+    via = run.get("via_version")
     if (via_required or via is not None) and not versioned_artifact(via):
-        raise ValueError("Geyser proof must identify the exact ViaVersion artifact below the native Java protocol")
-    hashes = ("fixture_sha256", "probe_sha256", "client_sha256", "packet_capture_sha256")
-    if any(not valid_hash(report.get(key)) for key in hashes):
-        raise ValueError("Geyser proof must bind its fixture, probe, client, and packet capture by SHA-256")
-    checks = report.get("checks")
-    if not isinstance(checks, dict) or any(checks.get(check) is not True for check in REQUIRED_CHECKS):
-        raise ValueError("Geyser packet checks must pass for client input, mount, position, late observation, and dismount")
-    result = {key: report[key] for key in ("schema", "kind", "result", "network", *identity, *hashes)}
-    result["bridge"] = {key: bridge[key] for key in ("distribution", "transport", "version", "sha256")}
+        raise ValueError("Geyser capture must identify the exact ViaVersion artifact below the native Java protocol")
+    hashes = ("fixture_sha256", "probe_sha256", "client_sha256")
+    if any(not valid_hash(run.get(key)) for key in hashes):
+        raise ValueError("Geyser capture must identify the executed fixture, probe, and client")
+    if distribution != "geyser-spigot" and run["fixture_sha256"] != native.get("fixture_sha256"):
+        raise ValueError("Geyser capture used a different mod fixture from the Java run")
+    verify_events(capture.get("events"), bridge, via)
+    result = {"schema": 1, "kind": "bedrock-protocol", "result": "pass", "network": "loopback", **expected,
+              **{key: run[key] for key in hashes}, "packet_capture_sha256": hashlib.sha256(capture_bytes).hexdigest(),
+              "bridge": {key: bridge[key] for key in ("distribution", "transport", "version", "sha256")},
+              "checks": dict.fromkeys(REQUIRED_CHECKS, True)}
     if via is not None:
         result["via_version"] = {key: via[key] for key in ("version", "sha256")}
-    result["checks"] = {key: checks[key] for key in REQUIRED_CHECKS}
     return result

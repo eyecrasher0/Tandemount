@@ -61,11 +61,13 @@ public final class GeyserRideFixture {
         }
         if (reportAt == tick) {
             Object seat = TandemRuntime.seatFor(horse);
-            System.out.printf(Locale.ROOT, "PROBE horse=%d driver=%d rider=%d seat=%d horse_xyz=%.5f,%.5f,%.5f%n",
+            System.out.printf(Locale.ROOT, "PROBE horse=%d driver=%d rider=%d seat=%d horse_xyz=%.5f,%.5f,%.5f rider_name=%s rider_xyz=%.5f,%.5f,%.5f%n",
                     (Integer) Names.call("entity.id", horse), (Integer) Names.call("entity.id", driver),
                     (Integer) Names.call("entity.id", rider), seat == null ? -1 : (Integer) Names.call("entity.id", seat),
                     (Double) Names.call("entity.x", horse), (Double) Names.call("entity.y", horse),
-                    (Double) Names.call("entity.z", horse));
+                    (Double) Names.call("entity.z", horse), rider.getClass().getMethod("getScoreboardName").invoke(rider),
+                    (Double) Names.call("entity.x", rider), (Double) Names.call("entity.y", rider),
+                    (Double) Names.call("entity.z", rider));
         }
     }
 }

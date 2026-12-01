@@ -193,7 +193,7 @@ class ModrinthPublishTests(unittest.TestCase):
             report.update(minecraft="26.3", platform="fabric", artifact_sha256=checksums["sha256"])
             matrix["targets"] += [{"minecraft": "26.3", "platforms": {"fabric": {"available": True}}}]
             store_report()
-            with self.assertRaisesRegex(ValueError, "Missing raw Geyser evidence hash"):
+            with self.assertRaisesRegex(ValueError, "Missing raw Geyser evidence directory"):
                 validate(release_project())
 
     def test_provider_description_resolves_documents_modules_and_artwork_on_main(self):

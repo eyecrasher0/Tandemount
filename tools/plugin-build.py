@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import zipfile
 
-from project_metadata import artifact_name, metadata
+from project_metadata import PLUGIN_PLATFORMS, artifact_name, geyser_target, metadata, release_project, release_targets
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = Path(os.environ.get('TANDEMOUNT_CACHE', ROOT / '.agents/cache'))
@@ -29,6 +29,14 @@ def main():
     parser.add_argument('--all', action='store_true', help='Build all exact plugin Minecraft targets from platforms.json')
     parser.add_argument('--output', type=Path, default=ROOT / '.agents/plugin-build')
     args = parser.parse_args()
+    matrix = json.loads((ROOT / 'platforms.json').read_text())
+    targets = [args.minecraft]
+    if args.all:
+        targets = [t['minecraft'] for t in matrix['targets']
+                   if any(t['platforms'].get(platform, {}).get('available') for platform in PLUGIN_PLATFORMS)]
+    release = release_project()
+    geyser = args.fixture and any(mc in targets and platform in PLUGIN_PLATFORMS and geyser_target(release, mc, platform)
+                                 for mc, platform in release_targets(matrix, release))
     api = args.api
     if api is None:
         candidates = [CACHE / 'plugin/cache/patched_1.12.2.jar',
@@ -51,6 +59,7 @@ def main():
     sources += sorted((ROOT / 'mod-common/src/main/java/dev/eyecrasher/tandemount/geyser').glob('*.java'))
     if args.fixture:
         sources += sorted((ROOT / 'bukkit/src/test/java').rglob('*.java'))
+    if geyser:
         sources += sorted((ROOT / 'bukkit/src/test/geyser').glob('*.java'))
     javac = str(args.java_home / 'bin/javac') if args.java_home else shutil.which('javac')
     if not javac: parser.error('Provide --java-home or JAVA_HOME with JDK 9 or newer.')
@@ -63,10 +72,6 @@ def main():
     print(result.stdout, end='')
     if result.returncode:
         raise SystemExit(result.returncode)
-    targets = [args.minecraft] if args.minecraft else [None]
-    if args.all:
-        targets = [t['minecraft'] for t in json.loads((ROOT / 'platforms.json').read_text())['targets']
-                   if any(t['platforms'].get(platform, {}).get('available') for platform in ('paper', 'spigot', 'purpur', 'folia'))]
     def write(jar, name, data):
         entry = zipfile.ZipInfo(name, (2026, 11, 13, 0, 0, 0))
         entry.compress_type = zipfile.ZIP_DEFLATED
@@ -98,6 +103,7 @@ def main():
             for file in sorted(classes.rglob('NativeFixture*.class')):
                 write(jar, file.relative_to(classes).as_posix(), file.read_bytes())
             write(jar, 'plugin.yml', 'name: TandemountNativeFixture\nversion: 1.0.0\nmain: dev.eyecrasher.tandemount.NativeFixture\nauthor: EyeCrasher\nfolia-supported: true\napi-version: "1.13"\ndepend: [Tandemount]\ncommands:\n  tmfixture:\n    description: Disposable native test controller\n')
+    if geyser:
         geyser_fixture = args.output / f"tandemount-geyser-{project['version']}-fixture.jar"
         with zipfile.ZipFile(geyser_fixture, 'w', zipfile.ZIP_DEFLATED) as jar:
             for file in sorted(classes.rglob('BedrockRideFixture*.class')):

@@ -11,8 +11,8 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /** Vanilla packets used to show one Geyser viewer the rear seat's projection. */
@@ -21,12 +21,12 @@ public final class GeyserSeatPackets {
     // Geyser's player attachment to a zero-height Interaction is -0.35 blocks.
     private static final double HEIGHT = 0.35;
     private final Class<?> spawnType, dataType, teleportType, motionType, syncType, mountsType, removeType, respawnType;
-    private final Field spawnId, dataId, teleportId, motionId, syncId, mountId, riders, removedIds;
-    private final Field[] spawnCoordinates;
-    private final Constructor<?> spawn, metadata, vector, sync, position, relative;
-    private final Method positionPath, wrap, release;
+    private final Class<?> bundleType;
+    private final Field spawnId, spawnTypeField, dataId, teleportId, motionId, syncId, mountId, riders, removedIds;
+    private final Constructor<?> spawn, metadata, vector, sync, position, relative, remove, bundle;
+    private final Method positionPath, wrap, release, contents;
     private final Constructor<?> buffer, readMount, readTeleport;
-    private final Object interaction, zeroMotion;
+    private final Object interaction, playerType, zeroMotion;
     private final List<Object> zeroDimensions;
 
     public static final class Position {
@@ -43,8 +43,9 @@ public final class GeyserSeatPackets {
         }
     }
 
-    public GeyserSeatPackets(Class<?> interactionClass, Object interaction) throws ReflectiveOperationException {
+    public GeyserSeatPackets(Class<?> interactionClass, Object interaction, Object playerType) throws ReflectiveOperationException {
         this.interaction = interaction;
+        this.playerType = playerType;
         spawnType = type(GAME + "ClientboundAddEntityPacket", GAME + "PacketPlayOutSpawnEntity");
         dataType = type(GAME + "ClientboundSetEntityDataPacket", GAME + "PacketPlayOutEntityMetadata");
         teleportType = type(GAME + "ClientboundTeleportEntityPacket", GAME + "PacketPlayOutEntityTeleport");
@@ -53,16 +54,17 @@ public final class GeyserSeatPackets {
         removeType = type(GAME + "ClientboundRemoveEntitiesPacket", GAME + "PacketPlayOutEntityDestroy");
         respawnType = type(GAME + "ClientboundRespawnPacket", GAME + "PacketPlayOutRespawn");
         removedIds = instanceField(removeType, Class.forName("it.unimi.dsi.fastutil.ints.IntList"));
+        remove = removeType.getConstructor(int[].class);
+        bundleType = type(GAME + "ClientboundBundlePacket", GAME + "PacketPlayOutBundle");
+        bundle = reader(bundleType, Iterable.class);
+        contents = Arrays.stream(bundleType.getMethods())
+                .filter(method -> method.getParameterCount() == 0 && Iterable.class.isAssignableFrom(method.getReturnType()))
+                .findFirst().orElseThrow(() -> new NoSuchMethodException("Native bundle contents"));
         Class<?> possibleSync;
         try { possibleSync = Class.forName(GAME + "ClientboundEntityPositionSyncPacket"); }
         catch (ClassNotFoundException old) { possibleSync = null; }
         syncType = possibleSync;
         spawnId = instanceField(spawnType, int.class);
-        spawnCoordinates = Arrays.stream(spawnType.getDeclaredFields())
-                .filter(field -> field.getType() == double.class && !Modifier.isStatic(field.getModifiers()))
-                .toArray(Field[]::new);
-        if (spawnCoordinates.length != 3) throw new NoSuchFieldException("Native spawn coordinates");
-        for (Field coordinate : spawnCoordinates) coordinate.setAccessible(true);
         dataId = instanceField(dataType, int.class);
         teleportId = instanceField(teleportType, int.class);
         motionId = instanceField(motionType, int.class);
@@ -71,6 +73,7 @@ public final class GeyserSeatPackets {
         riders = instanceField(mountsType, int[].class);
         Class<?> vec = type("net.minecraft.world.phys.Vec3", "net.minecraft.world.phys.Vec3D");
         Class<?> entityType = type("net.minecraft.world.entity.EntityType", "net.minecraft.world.entity.EntityTypes");
+        spawnTypeField = instanceField(spawnType, entityType);
         vector = vec.getConstructor(double.class, double.class, double.class);
         zeroMotion = vector.newInstance(0d, 0d, 0d);
         spawn = spawnType.getConstructor(int.class, UUID.class, double.class, double.class, double.class,
@@ -92,15 +95,15 @@ public final class GeyserSeatPackets {
         position = sync != null && positionPath == null ? value.getConstructor(vec, vec, float.class, float.class) : null;
     }
 
-    public Object spawn(int id, UUID uuid, Position at) throws ReflectiveOperationException {
+    Object spawn(int id, UUID uuid, Position at) throws ReflectiveOperationException {
         return spawn.newInstance(id, uuid, at.x, at.y + HEIGHT, at.z, 0f, 0f, interaction, 0, zeroMotion, 0d);
     }
 
-    public Object metadata(int id) throws ReflectiveOperationException {
+    Object metadata(int id) throws ReflectiveOperationException {
         return metadata.newInstance(id, zeroDimensions);
     }
 
-    public Object movement(int id, Position previous, Position at) throws ReflectiveOperationException {
+    Object movement(int id, Position previous, Position at) throws ReflectiveOperationException {
         if (sync != null) {
             Object xyz = vector.newInstance(at.x, at.y + HEIGHT, at.z);
             if (positionPath != null) return sync.newInstance(id, positionPath.invoke(null, xyz), 0f, 0f, false);
@@ -134,22 +137,30 @@ public final class GeyserSeatPackets {
         return read(readTeleport, bytes);
     }
 
-    public int spawnEntity(Object packet) throws IllegalAccessException {
+    int spawnEntity(Object packet) throws IllegalAccessException {
         return packet.getClass() == spawnType ? spawnId.getInt(packet) : -1;
     }
 
-    public Position spawnPosition(Object packet, double riderHeight) throws IllegalAccessException {
-        return new Position(spawnCoordinates[0].getDouble(packet), spawnCoordinates[1].getDouble(packet) + riderHeight,
-                spawnCoordinates[2].getDouble(packet));
+    boolean isPlayerSpawn(Object packet) throws IllegalAccessException {
+        return spawnTypeField.get(packet) == playerType;
     }
 
-    public void retireTracking(Object packet, Map<Integer, Position> positions) throws IllegalAccessException {
-        if (packet.getClass() == respawnType) positions.clear();
-        else if (packet.getClass() == removeType)
-            for (Object id : (Iterable<?>) removedIds.get(packet)) positions.remove(id);
+    @SuppressWarnings("unchecked")
+    List<Integer> removedEntities(Object packet) throws IllegalAccessException {
+        return packet.getClass() == removeType ? (List<Integer>) removedIds.get(packet) : Collections.emptyList();
     }
 
-    public int nativePoseEntity(Object packet) throws IllegalAccessException {
+    boolean isRespawn(Object packet) { return packet.getClass() == respawnType; }
+
+    Object removeEntity(int id) throws ReflectiveOperationException { return remove.newInstance(new int[]{id}); }
+
+    Iterable<?> bundleContents(Object packet) throws ReflectiveOperationException {
+        return packet.getClass() == bundleType ? (Iterable<?>) contents.invoke(packet) : null;
+    }
+
+    public Object bundle(List<Object> packets) throws ReflectiveOperationException { return bundle.newInstance(packets); }
+
+    int nativePoseEntity(Object packet) throws IllegalAccessException {
         Class<?> type = packet.getClass();
         if (type == dataType) return dataId.getInt(packet);
         if (type == teleportType) return teleportId.getInt(packet);
@@ -158,14 +169,18 @@ public final class GeyserSeatPackets {
         return -1;
     }
 
-    public int mountVehicle(Object packet) throws IllegalAccessException {
+    int mountVehicle(Object packet) throws IllegalAccessException {
         return packet.getClass() == mountsType ? mountId.getInt(packet) : -1;
     }
 
-    public Object hidePassenger(Object packet, int vehicle, int hidden) throws ReflectiveOperationException {
+    Object hidePassenger(Object packet, int vehicle, int hidden) throws ReflectiveOperationException {
         int[] original = (int[]) riders.get(packet);
         int[] visible = Arrays.stream(original).filter(id -> id != hidden).toArray();
         if (visible.length == original.length) return packet;
+        return passengers(vehicle, visible);
+    }
+
+    Object passengers(int vehicle, int... visible) throws ReflectiveOperationException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         varInt(bytes, vehicle);
         varInt(bytes, visible.length);

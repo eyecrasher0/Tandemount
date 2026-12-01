@@ -68,7 +68,9 @@ final class NativeAttachment {
 
     private String alias(String key) { return mappings.getProperty(access.minecraft + "." + key); }
     GeyserSeatPackets geyserPackets() throws ReflectiveOperationException {
-        return new GeyserSeatPackets(spacer.getDeclaringClass().getSuperclass(), interactionType);
+        Object playerType = NativeAccess.vanillaEntityType(access.seatConstructor.getParameterTypes()[0],
+                "minecraft:player", "PLAYER");
+        return new GeyserSeatPackets(spacer.getDeclaringClass().getSuperclass(), interactionType, playerType);
     }
     Object root(Entity entity) throws ReflectiveOperationException { return mapped(Reflect.handle(entity), "getRootVehicle", "rootVehicle"); }
     Object controller(Entity entity) throws ReflectiveOperationException { return mapped(Reflect.handle(entity), "getControllingPassenger", "controller"); }
@@ -253,7 +255,7 @@ final class NativeAttachment {
 
     private Entity carrier(Ride ride, int index) { return ride.helpers[1 + index * carrierStride]; }
 
-    double passengerHeight(Entity parent, Entity child) throws ReflectiveOperationException {
+    private double passengerHeight(Entity parent, Entity child) throws ReflectiveOperationException {
         Object nativeParent = Reflect.handle(parent), nativeChild = Reflect.handle(child);
         if (alias("passengerPosition") != null) {
             Object point = mapped(nativeParent, "getPassengerRidingPosition", "passengerPosition", nativeChild);

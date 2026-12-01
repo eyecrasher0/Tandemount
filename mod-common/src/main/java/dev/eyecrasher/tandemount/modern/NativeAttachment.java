@@ -178,7 +178,7 @@ public final class NativeAttachment {
         if (Names.call("entity.vehicle", rider) == seat) Names.call("entity.positionRider", seat, rider);
     }
 
-    double riderFeet() throws Exception {
+    private double riderFeet() throws Exception {
         double result;
         if (Names.has("entity.passengerPoint")) result = ((Number) Names.field("Vec3.y", Names.call("entity.passengerPoint", seat, rider))).doubleValue();
         else result = number("entity.y", seat) + number("entity.passengerHeight", seat);

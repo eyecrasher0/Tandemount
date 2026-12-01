@@ -15,8 +15,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from geyser_evidence import valid_hash, verified_geyser
-from project_metadata import geyser_target, release_manifest, release_project, release_state, release_targets
+from project_metadata import release_manifest, release_project, release_state, release_targets
+from release_audit import audit, portable_report
 
 ROOT = Path(__file__).resolve().parents[1]
 V2 = "https://api.modrinth.com/v2"
@@ -119,6 +119,16 @@ def validate_plan(plan, matrix, manifest_path, project):
             or verification.get("manifest_sha256") != plan["manifest_sha256"]
             or verification.get("source_archive_sha256") != plan["source"]["sha256"]):
         raise ValueError("Verification report must pass for the planned source and manifest")
+    if project["version"] in project.get("geyser_targets", {}):
+        if "evidence" not in plan:
+            raise ValueError("Missing raw Geyser evidence directory")
+        manifest = json.loads(manifest_path.read_bytes())
+        reports = []
+        result = audit(ROOT, matrix, manifest, Path(plan["evidence"]), reports)
+        if result["result"] != "pass":
+            raise ValueError("Release evidence failed re-audit: " + "; ".join(result["errors"]))
+        if verification != portable_report(manifest_path, manifest, reports, result):
+            raise ValueError("Staged verification differs from the audited Java and Geyser captures")
     verified = {}
     for report in verification["native_reports"]:
         pair = report["minecraft"], report["platform"]
@@ -126,11 +136,6 @@ def validate_plan(plan, matrix, manifest_path, project):
             continue
         if pair in verified:
             raise ValueError("Duplicate verification report for " + repr(pair))
-        requirement = geyser_target(project, *pair)
-        if requirement:
-            if not valid_hash(report.get("geyser_raw_sha256")):
-                raise ValueError("Missing raw Geyser evidence hash for " + repr(pair))
-            verified_geyser(report.get("geyser"), report, requirement)
         verified[pair] = report["artifact_sha256"]
 
     expected = release_targets(matrix, project)

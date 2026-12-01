@@ -124,10 +124,11 @@ public final class BedrockRideFixture extends JavaPlugin {
 
     private void state() {
         org.bukkit.entity.Entity seat = rider.getVehicle();
-        Location at = horse.getLocation();
-        getLogger().info(String.format(Locale.ROOT, "PROBE horse=%d driver=%d rider=%d seat=%d horse_xyz=%.5f,%.5f,%.5f",
+        Location at = horse.getLocation(), passenger = rider.getLocation();
+        getLogger().info(String.format(Locale.ROOT, "PROBE horse=%d driver=%d rider=%d seat=%d horse_xyz=%.5f,%.5f,%.5f rider_name=%s rider_xyz=%.5f,%.5f,%.5f",
                 horse.getEntityId(), driver.getEntityId(), rider.getEntityId(),
-                seat == null ? -1 : seat.getEntityId(), at.getX(), at.getY(), at.getZ()));
+                seat == null ? -1 : seat.getEntityId(), at.getX(), at.getY(), at.getZ(),
+                rider.getName(), passenger.getX(), passenger.getY(), passenger.getZ()));
     }
 
     private void run(long ticks, Runnable action) {

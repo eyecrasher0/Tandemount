@@ -10,19 +10,21 @@ Geyser displays a zero-size Interaction as an invisible armor stand.
 The projection keeps the native seat's entity ID and corrects the
 vertical offset of that translated actor.
 
-Both adapters bind the Geyser UUID lookup to the server channel by comparing
-the downstream channel's actual endpoints in both directions. Geyser uses
-MCProtocolLib 26.3-4 for its TCP and in-process sessions.
+Both adapters resolve the physical Netty channels through their pipelines and
+compare endpoints in both directions. This also applies to in-process
+connections, where the Geyser wrapper exposes a virtual remote address to
+Minecraft. Geyser uses MCProtocolLib 26.3-4 for both transports.
+[Geyser channel wrapper](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/network/java/ChannelWrapper.java) ·
 [Geyser session](https://github.com/GeyserMC/Geyser/blob/4808a44/core/src/main/java/org/geysermc/geyser/session/GeyserSession.java) ·
 [MCProtocolLib 26.3-4 sources](https://repo.opencollab.dev/maven-releases/org/geysermc/mcprotocollib/protocol/26.3-4/protocol-26.3-4-sources.jar)
 
-The Bukkit adapter uses the `Entity.getTrackedBy` API in Spigot 1.20.5 and
-Paper to select movement recipients. The Fabric and NeoForge adapters use
-the `ChunkMap$TrackedEntity.seenBy` and `ServerCommonPacketListenerImpl.connection`
-declarations in the official Minecraft 26.3 server. The spawn coordinates
-come from `ClientboundAddEntityPacket`. Movement uses a relative delta or
-teleport on earlier protocols, `PositionMoveRotation` on intermediate
-versions, and `PositionPath` on 26.3.
+The Bukkit adapter uses `Entity.getTrackedBy` in Spigot 1.20.5 and Paper to
+select viewers tracking the native seat and rider. Fabric and NeoForge use
+the 26.3 `ChunkMap` entity trackers and their native connections. The projection
+uses pairing packets to confirm each viewer's entity lifetime and takes every
+position from a native rider snapshot. Movement uses a relative delta or
+teleport on earlier protocols, `PositionMoveRotation` on intermediate versions,
+and `PositionPath` on 26.3.
 [Spigot 1.20.5 API sources](https://hub.spigotmc.org/nexus/content/repositories/snapshots/org/spigotmc/spigot-api/1.20.5-R0.1-SNAPSHOT/spigot-api-1.20.5-R0.1-20240429.101539-37-sources.jar) ·
 [Paper 1.20.5 entity tracking API](https://jd.papermc.io/paper/1.20.5/org/bukkit/entity/Entity.html#getTrackedBy()) ·
 [Official Minecraft 26.3 metadata](https://piston-meta.mojang.com/v1/packages/daeed026145a189ff7234dcd8ed5b916dc18fa9b/26.3.json)

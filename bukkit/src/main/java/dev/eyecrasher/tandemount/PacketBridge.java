@@ -116,18 +116,25 @@ final class PacketBridge {
                 Object[] forwarded = Arrays.copyOfRange(args, 1, args.length);
                 if (name.equals("write")) {
                     try {
-                        forwarded[0] = filter(id, forwarded[0], bedrock);
-                        if (forwarded[0] == null) {
-                            Reflect.call(args[2], "trySuccess");
-                            return null;
-                        }
-                        Object refresh = additionalPacket(forwarded[0], bedrock != null);
-                        if (refresh != null) {
-                            // This handler may run after vanilla's bundle
-                            // unpacker. Forward two native packets in order,
-                            // rather than introducing an unencodable bundle.
-                            Reflect.call(args[0], "write", forwarded[0], Reflect.call(args[0], "newPromise"));
-                            forwarded[0] = refresh;
+                        if (bedrock != null) {
+                            List<Object> projected = bedrock.view.project(forwarded[0]);
+                            if (projected.isEmpty()) {
+                                Reflect.call(args[2], "trySuccess");
+                                return null;
+                            }
+                            for (int i = 0; i < projected.size() - 1; i++)
+                                Reflect.call(args[0], "write", projected.get(i), Reflect.call(args[0], "newPromise"));
+                            forwarded[0] = projected.get(projected.size() - 1);
+                        } else {
+                            forwarded[0] = filter(id, forwarded[0]);
+                            Object refresh = dimensionRefresh(forwarded[0]);
+                            if (refresh != null) {
+                                // This handler may run after vanilla's bundle
+                                // unpacker. Forward two native packets in order,
+                                // rather than introducing an unencodable bundle.
+                                Reflect.call(args[0], "write", forwarded[0], Reflect.call(args[0], "newPromise"));
+                                forwarded[0] = refresh;
+                            }
                         }
                     }
                     catch (Throwable failure) {
@@ -168,7 +175,7 @@ final class PacketBridge {
         return session != null && session.player == player && session.ready;
     }
 
-    private Object filter(UUID viewer, Object packet, BedrockSeats.Viewer bedrock) throws ReflectiveOperationException {
+    private Object filter(UUID viewer, Object packet) throws ReflectiveOperationException {
         if (seatTypes.isEmpty()) return packet;
         String name = packet.getClass().getSimpleName();
         if (name.equals("PacketPlayOutSpawnEntityLiving")) {
@@ -190,8 +197,7 @@ final class PacketBridge {
                     && Iterable.class.isAssignableFrom(m.getReturnType())) {
                 List<Object> changed = new ArrayList<Object>();
                 for (Object nested : (Iterable<?>)Reflect.call(m, packet)) {
-                    Object filtered = filter(viewer, nested, bedrock);
-                    if (filtered == null) continue;
+                    Object filtered = filter(viewer, nested);
                     if (filtered.getClass().getSimpleName().equals("ClientboundBundlePacket")) {
                         boolean expanded = false;
                         for (Method contents : filtered.getClass().getMethods()) if (contents.getParameterTypes().length == 0
@@ -202,7 +208,7 @@ final class PacketBridge {
                         if (!expanded) throw new NoSuchMethodException("Native bundle contents");
                     } else {
                         changed.add(filtered);
-                        Object refresh = additionalPacket(filtered, bedrock != null);
+                        Object refresh = dimensionRefresh(filtered);
                         if (refresh != null) changed.add(refresh);
                     }
                 }
@@ -213,12 +219,10 @@ final class PacketBridge {
                 throw new NoSuchMethodException("Native bundle packet constructor");
             }
         }
-        if (bedrock != null) return bedrockSeats.project(bedrock, packet);
         return driverCarrierRotation == null ? packet : driverCarrierRotation.shorten(viewer, packet);
     }
 
-    private Object additionalPacket(Object packet, boolean bedrock) throws ReflectiveOperationException {
-        if (bedrock) return bedrockSeats.spawnMetadata(packet);
+    private Object dimensionRefresh(Object packet) throws ReflectiveOperationException {
         if (dimensionRefresh.isEmpty()) return null;
         String name = packet.getClass().getSimpleName();
         if (!name.equals("PacketPlayOutEntityMetadata") && !name.equals("ClientboundSetEntityDataPacket")) return null;

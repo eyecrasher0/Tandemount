@@ -97,45 +97,67 @@ same Tandemount JAR and server build with the matching local Geyser using a
 Bedrock packet client in a disposable loopback world under `TANDEMOUNT_CACHE`.
 Install ViaVersion for Geyser-Spigot below the native Java protocol.
 
-Use the separate `tandemount-geyser-1.0.1-fixture.jar` from the Bukkit fixture
-build. Send `tmgeyser setup <driver> <rider>` and subsequent commands through
+For Bukkit, build with `--fixture --minecraft <exact Geyser target>` or
+`--fixture --all` and use the separate `tandemount-geyser-1.0.1-fixture.jar`.
+Send `tmgeyser setup <driver> <rider>` and subsequent commands through
 the server console. On Fabric and NeoForge, install the separate modern fixture
 JAR, set `-Dtandemount.geysertest=true`, and supply each command in
 `tandemount-geyser-scenario.txt` in the disposable server directory. Prepare a
 stone floor from `0 69 0` to `13 69 6` in the mod fixture world before setup.
 
-Wait for setup to report `seat=-1` with the driver mounted. The Bedrock rider
+Wait for setup to report `seat=-1` with the Java driver mounted. The Bedrock rider
 interacts with the horse over the network. Use `state` to identify the assigned
 seat and confirm the rider joined. Capture the seat and rider link, use `move`
 to advance the horse, and compare received seat positions against the rear
-rider's expected position. Join a late Bedrock observer while the horse is
-still occupied and verify it receives the same seat and link. Capture the
-seat and link removal after the Bedrock rider sends ordinary dismount input.
+rider's recorded position. Join a late Bedrock observer after the movement
+checkpoint and verify it receives the same seat and link. Capture link
+removal and then seat removal on both Bedrock connections after the rider
+sends ordinary dismount input.
 The fixture's `dismount driver` and `dismount rider` controls are available
 for setup and cleanup.
 
-Write the real packet probe's JSON to
+Write the packet probe's capture JSON to
 `.agents/release/1.0.1/geyser/<platform>-<minecraft>.json` or pass its directory
 to `tools/collect_release.py --geyser`. Use schema `1`, kind
-`bedrock-protocol`, result `pass`, and network `loopback`. Include
-`minecraft`, `platform`, `artifact_sha256`, and the complete `server`
-identity from the executed runtime, matching the Java report. Record
-`bridge` with `distribution` (`geyser-spigot`, `geyser-fabric`, or
-`geyser-neoforge`), `transport` (`tcp` or `in-process`), `version`, and
-`sha256`. When running ViaVersion, include its `version` and `sha256` in
-`via_version`. Include `fixture_sha256`, `probe_sha256`, `client_sha256`,
-and `packet_capture_sha256` so the inputs and packet capture can be matched
-to a retained run. Keep the packet capture beside the report as
-`<packet_capture_sha256>.capture`. Set each of these `checks` to true after
-observing it.
+`localhost-java-and-bedrock-protocol-probe`, a `run` object, and an `events`
+array. Record inputs when launching the run. Capture `minecraft`, `platform`,
+`artifact_sha256`, and the complete executed `server` identity matching the
+Java report. Set `run.bridge` to the loaded Geyser JAR's `distribution`
+(`geyser-spigot`, `geyser-fabric`, or `geyser-neoforge`), `transport`
+(`tcp` or `in-process`), `version`, and `sha256`. Include the loaded
+ViaVersion JAR's `version` and `sha256` in `run.via_version` when installed.
+Hash the files used by the fixture, probe, and Bedrock packet client as
+`run.fixture_sha256`, `run.probe_sha256`, and `run.client_sha256`.
+Fabric and NeoForge require direct Geyser connections and the same fixture
+JAR as the Java run.
 
-- `bedrock-interaction-opens-rear-seat`
-- `bedrock-client-receives-seat-and-rider-link`
-- `bedrock-seat-follows-passenger-position`
-- `bedrock-late-observer-receives-seat-and-rider-link`
-- `bedrock-dismount-removes-seat-and-rider-link`
+Normalize observed log lines and packets into the ordered `events` array.
+Each record has a `kind` and the fields below. Use role names `java`,
+`rider`, and `late` for the three connections. Addresses are IP literals
+without ports and positions are arrays of three block coordinates.
 
-Retain the captures, world, and private runner in ignored test storage. The
-audited `verification.json` carries the check results and hashes. These
-packet checks establish network behavior. Physical Bedrock client rendering
-requires separate visual evidence.
+| Kind | Observed fields |
+| --- | --- |
+| `START` | `geyser_version`, `via_version` (null when absent), `java_bind`, `bedrock_bind` |
+| `SESSION` | `client`, `transport`, `peer` and `java_peer` for TCP sessions |
+| `PROBE` | `phase` (`ready`, `mounted`, `moved`, or `dismounted`) and native `horse`, `driver`, `rider`, and `seat` IDs. Include `rider_name` in the ready probe and `rider_xyz` in the mounted and moved probes. |
+| `MOUNT` | `client: "java"`, native `vehicle` and `passengers` IDs from received packets |
+| `SELF`, `HORSE`, `CLICK` | `client: "rider"`, Bedrock `id` for self, received horse, or outgoing target respectively |
+| `PLAYER` | `client: "late"`, received player `id` and `name` |
+| `STAND`, `MOVE` | Bedrock `client`, received actor `id` and `xyz` |
+| `LINK` | Bedrock `client`, vehicle `id`, passenger `rider` ID, and `action` (`mount` or `remove`) |
+| `DISMOUNT`, `REMOVE` | Outgoing rider dismount and received actor removal. Record `client` for both and the removed actor `id` for `REMOVE`. |
+
+Wait for the Java driver mount, the ready probe, and the Bedrock horse actor
+before clicking. Record the Java rear-seat mount, the mounted probe, and the
+Bedrock link before moving. Keep the native rider's final position and a
+matching received seat position before joining the late observer. The test
+allows 1/16 block of position error on each axis. The Interaction actor is
+0.35 blocks above the native rider's feet for Geyser's seat offset.
+
+The collector retains each capture by SHA-256 in the candidate's private
+`native/raw` directory. The audit derives Java and Bedrock checks from those
+files. Both publishers re-audit the candidate and compare it to the staged
+`verification.json`, which carries the observed results and hashes. Keep
+captures, worlds, and the private runner in ignored test storage. Physical
+Bedrock client rendering requires separate visual evidence.

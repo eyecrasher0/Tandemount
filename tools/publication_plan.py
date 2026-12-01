@@ -54,7 +54,8 @@ def main():
     manifest_file = args.manifest.resolve()
     manifest = json.loads(manifest_file.read_text())
     evidence = args.evidence or manifest_file.parent / "native"
-    result = audit(ROOT, matrix, manifest, evidence)
+    reports = []
+    result = audit(ROOT, matrix, manifest, evidence, reports)
     if result["result"] != "pass":
         raise SystemExit(json.dumps(result, indent=2))
     status = subprocess.check_output(["git", "-C", str(ROOT), "status", "--porcelain"], text=True)
@@ -67,8 +68,6 @@ def main():
     if (manifest["source_commit"] != commit or source["source_commit"] != commit or source["version"] != version
             or digest(archive) != source["sha256"]):
         raise ValueError("Source archive must match the audited manifest and current commit")
-    reports = [json.loads(child(evidence, proof["file"]).read_bytes())
-               for artifact in manifest["artifacts"] for proof in artifact["native_results"]]
     verification = portable_report(manifest_file, manifest, reports, result)
     verification_bytes = (json.dumps(verification, indent=2) + "\n").encode()
     verification_sha256 = hashlib.sha256(verification_bytes).hexdigest()
@@ -82,11 +81,11 @@ def main():
     binaries = args.dist / "binaries"
     binaries.mkdir(exist_ok=True)
     for entry in entries:
-        source = child(ROOT, entry["file"])
-        destination = binaries / source.name
+        artifact = child(ROOT, entry["file"])
+        destination = binaries / artifact.name
         if destination.exists() and digest(destination) != entry["sha256"]:
             raise ValueError("Conflicting staged artifact: " + destination.name)
-        shutil.copy2(source, destination)
+        shutil.copy2(artifact, destination)
         entry["file"] = str(destination.resolve())
         entry["sha1"] = digest(destination, "sha1")
         entry["sha512"] = digest(destination, "sha512")
@@ -103,6 +102,7 @@ def main():
     sums_path = args.dist / "SHA256SUMS"
     sums_path.write_text("\n".join(sums) + "\n")
     plan = {"schema": 1, "project": project, "source": source, "entries": entries,
+            "evidence": str(evidence.resolve()),
             "manifest_sha256": manifest_sha256, "matrix_sha256": digest(ROOT / "platforms.json"),
             "audit": result, "tag": tag,
             "checksums": str(sums_path.resolve()), "checksums_sha256": digest(sums_path),
