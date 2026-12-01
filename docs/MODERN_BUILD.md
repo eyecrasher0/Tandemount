@@ -20,9 +20,9 @@ python3 tools/modern-build.py --all --platform neoforge
 Each jar declares exactly one Minecraft release and one loader. The build reads
 the exact official mappings and loader SDK, then generates full native method
 descriptors. Narrow native hooks fail when an expected signature is absent.
-Runtime files use `tandemount-LOADER-1.0.0+MINECRAFT.jar` in
-`mods/modern/build/`. The native test runner loads a separate exact fixture
-from `.agents/modern-build/`.
+The build writes runtime JARs to `mods/modern/build/` using the version from
+[project metadata](../project.json). The native test runner loads a separate
+exact fixture from `.agents/modern-build/`.
 
 Prepare an official disposable server distribution using the project's cache
 tools before native execution. Local execution requires explicit EULA
@@ -71,12 +71,14 @@ Interaction metadata alone does not refresh cached attachment dimensions in
 several official clients. A normal synchronized pose update refreshes those
 dimensions. Each native pairing collector receives a pose-only metadata tail
 following its complete snapshot; a changed height receives the same tail
-following the ordinary dirty metadata update. These use the existing native
-tracker and native pairing collector, including the exact NeoForge collector
-adapter where required. There are no independent seat-position broadcasts and
-no periodic pose refresh. The final helper metadata is prepared and flushed by
-the ordinary native tracker before mounting the second player. Height calibration
-uses native attachment methods without temporarily moving the real player.
+following the ordinary dirty metadata update. For Java Edition clients, the
+native tracker handles all seat positions and sends Tandemount's pose updates
+in these two cases. It uses the exact NeoForge pairing collector adapter where
+required. [Bedrock seat projection](PROVENANCE.md#local-geyser-rear-seat-display)
+
+The ordinary native tracker prepares and flushes the final helper metadata
+before mounting the second player. Height calibration uses native attachment
+methods without temporarily moving the real player.
 All helpers have empty server collision boxes,
 gravity and physics disabled, invulnerability, damage and interaction guards,
 and native save guards. Living helper geometry stays far below the riders;

@@ -11,19 +11,26 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class PacketBridge {
     private final TandemountPlugin plugin;
     private final DriverCarrierRotation driverCarrierRotation;
+    private final BedrockSeats bedrockSeats;
     private final ConcurrentMap<Integer, Integer> seatTypes = new ConcurrentHashMap<Integer, Integer>();
     private final ConcurrentMap<Integer, Object> dimensionRefresh = new ConcurrentHashMap<Integer, Object>();
     private final ConcurrentMap<UUID, Session> sessions = new ConcurrentHashMap<UUID, Session>();
     private static final String HANDLER = "tandemount_seat";
+    private boolean closed;
 
     private static final class Session {
         final Player player;
-        final Object pipeline, handler;
+        final Object channel, pipeline, handler;
+        final Executor loop;
+        final BedrockSeats.Viewer bedrock;
         volatile boolean ready;
-        Session(Player player, Object pipeline, Object handler) {
+        Session(Player player, Object channel, Object pipeline, Object handler, Executor loop, BedrockSeats.Viewer bedrock) {
             this.player = player;
+            this.channel = channel;
             this.pipeline = pipeline;
             this.handler = handler;
+            this.loop = loop;
+            this.bedrock = bedrock;
         }
     }
 
@@ -31,19 +38,33 @@ final class PacketBridge {
         this.plugin = plugin;
         driverCarrierRotation = "26.3".equals(plugin.nativeAccess.minecraft) && "Paper".equals(org.bukkit.Bukkit.getName())
                 ? new DriverCarrierRotation() : null;
+        bedrockSeats = BedrockSeats.open(plugin);
+        if (bedrockSeats != null) plugin.getLogger().info("Geyser rear-seat projection enabled.");
     }
-    void removeSeat(final int seat) {
+
+    void addBedrockSeat(Ride ride) throws ReflectiveOperationException {
+        if (bedrockSeats != null) bedrockSeats.add(ride);
+    }
+
+    void moveBedrockSeat(Ride ride) throws ReflectiveOperationException {
+        if (bedrockSeats != null) bedrockSeats.move(ride);
+    }
+
+    synchronized void removeSeat(final int seat) {
+        if (closed) return;
         final List<Session> active = new ArrayList<Session>(sessions.values());
         final AtomicInteger pending = new AtomicInteger(active.size() + 1);
         final Runnable retired = new Runnable() { public void run() {
-            if (pending.decrementAndGet() == 0) seatTypes.remove(seat);
+            if (pending.decrementAndGet() == 0) {
+                if (bedrockSeats != null) bedrockSeats.remove(seat);
+                seatTypes.remove(seat);
+            }
         }};
         // Native removal may have already queued mount packets on Netty. Keep
         // filtering until each channel has consumed its preceding writes.
         for (Session session : active) try {
-            Object loop = Reflect.call(Reflect.call(session.pipeline, "channel"), "eventLoop");
-            Reflect.call(loop, "execute", retired);
-        } catch (ReflectiveOperationException disconnected) { retired.run(); }
+            session.loop.execute(retired);
+        } catch (RejectedExecutionException disconnected) { retired.run(); }
         retired.run();
     }
     void addSeat(int seat, int type) { seatTypes.put(seat, type); }
@@ -60,6 +81,7 @@ final class PacketBridge {
     }
 
     synchronized void install(final Player player) throws ReflectiveOperationException {
+        if (closed) return;
         final UUID id = player.getUniqueId();
         Session current = sessions.get(id);
         if (current != null && current.player == player) return;
@@ -83,7 +105,8 @@ final class PacketBridge {
             if (f.getType().getName().endsWith(".channel.Channel")) { channel = Reflect.get(f, connection); break; }
         if (channel == null) throw new NoSuchFieldException("Player Netty channel");
         final Object pipeline = Reflect.call(channel, "pipeline");
-        Object loop = Reflect.call(channel, "eventLoop");
+        Executor loop = (Executor) Reflect.call(channel, "eventLoop");
+        final BedrockSeats.Viewer bedrock = bedrockSeats == null ? null : bedrockSeats.viewer(player, channel, loop);
         final ClassLoader loader = channel.getClass().getClassLoader();
         final String prefix = channel.getClass().getName().startsWith("net.minecraft.util.") ? "net.minecraft.util.io.netty" : "io.netty";
         final Class<?> outbound = Class.forName(prefix + ".channel.ChannelOutboundHandler", true, loader);
@@ -98,14 +121,25 @@ final class PacketBridge {
                 Object[] forwarded = Arrays.copyOfRange(args, 1, args.length);
                 if (name.equals("write")) {
                     try {
-                        forwarded[0] = filter(id, forwarded[0]);
-                        Object refresh = dimensionRefresh(forwarded[0]);
-                        if (refresh != null) {
-                            // This handler may run after vanilla's bundle
-                            // unpacker. Forward two native packets in order,
-                            // rather than introducing an unencodable bundle.
-                            Reflect.call(args[0], "write", forwarded[0], Reflect.call(args[0], "newPromise"));
-                            forwarded[0] = refresh;
+                        if (bedrock != null) {
+                            List<Object> projected = bedrock.view.project(forwarded[0]);
+                            if (projected.isEmpty()) {
+                                Reflect.call(args[2], "trySuccess");
+                                return null;
+                            }
+                            for (int i = 0; i < projected.size() - 1; i++)
+                                Reflect.call(args[0], "write", projected.get(i), Reflect.call(args[0], "newPromise"));
+                            forwarded[0] = projected.get(projected.size() - 1);
+                        } else {
+                            forwarded[0] = filter(id, forwarded[0]);
+                            Object refresh = dimensionRefresh(forwarded[0]);
+                            if (refresh != null) {
+                                // This handler may run after vanilla's bundle
+                                // unpacker. Forward two native packets in order,
+                                // rather than introducing an unencodable bundle.
+                                Reflect.call(args[0], "write", forwarded[0], Reflect.call(args[0], "newPromise"));
+                                forwarded[0] = refresh;
+                            }
                         }
                     }
                     catch (Throwable failure) {
@@ -120,10 +154,10 @@ final class PacketBridge {
                 return null;
             }
         });
-        final Session session = new Session(player, pipeline, handler);
+        final Session session = new Session(player, channel, pipeline, handler, loop, bedrock);
         Session previous = sessions.put(id, session);
-        if (previous != null) uninstall(previous);
-        Reflect.call(loop, "execute", new Runnable() {
+        if (previous != null) uninstall(previous, null);
+        loop.execute(new Runnable() {
             public void run() {
                 try {
                     if (sessions.get(id) != session) return;
@@ -134,6 +168,7 @@ final class PacketBridge {
                     if (names.contains("encoder")) Reflect.call(pipeline, "addAfter", "encoder", HANDLER, handler);
                     else if (names.contains("packet_handler")) Reflect.call(pipeline, "addBefore", "packet_handler", HANDLER, handler);
                     else throw new IllegalStateException("No upstream packet encoder in " + names);
+                    if (bedrock != null) bedrockSeats.connect(bedrock, Reflect.call(pipeline, "context", HANDLER));
                     session.ready = true;
                 } catch (Throwable e) { plugin.packetFailure(e); }
             }
@@ -206,28 +241,44 @@ final class PacketBridge {
     synchronized void uninstall(Player player) {
         UUID id = player.getUniqueId();
         Session session = sessions.get(id);
-        if (session != null && session.player == player && sessions.remove(id, session)) uninstall(session);
+        if (session != null && session.player == player && sessions.remove(id, session)) uninstall(session, null);
     }
-    private void uninstall(Session session) {
-        final Object pipeline = session.pipeline;
+    private void uninstall(Session session, Runnable retired) {
+        Runnable finish = () -> {
+            if (session.bedrock != null) bedrockSeats.disconnect(session.bedrock);
+            if (retired != null) retired.run();
+        };
         try {
-            Object channel = Reflect.call(pipeline, "channel");
-            Object loop = Reflect.call(channel, "eventLoop");
-            Reflect.call(loop, "execute", new Runnable() {
-                public void run() {
-                    try { if (Reflect.call(pipeline, "get", HANDLER) == session.handler) Reflect.call(pipeline, "remove", HANDLER); }
-                    catch (ReflectiveOperationException e) { plugin.debug("Could not remove a disconnected network filter", e); }
+            session.loop.execute(() -> {
+                try {
+                    if (Reflect.call(session.pipeline, "get", HANDLER) != session.handler) return;
+                    try {
+                        if (session.bedrock != null && Boolean.TRUE.equals(Reflect.call(session.channel, "isActive")))
+                            session.bedrock.view.close();
+                    } finally { Reflect.call(session.pipeline, "remove", HANDLER); }
+                } catch (ReflectiveOperationException | RuntimeException failure) {
+                    plugin.debug("Could not retire a network filter", failure);
+                } finally {
+                    finish.run();
                 }
             });
-        } catch (ReflectiveOperationException e) { plugin.debug("Could not reach a disconnected network filter", e); }
+        } catch (RejectedExecutionException disconnected) { finish.run(); }
     }
     synchronized void close() {
+        if (closed) return;
+        closed = true;
         List<Session> retired = new ArrayList<Session>(sessions.values());
         sessions.clear();
-        for (Session session : retired) uninstall(session);
-        seatTypes.clear();
-        dimensionRefresh.clear();
-        if (driverCarrierRotation != null) driverCarrierRotation.clear();
+        AtomicInteger pending = new AtomicInteger(retired.size() + 1);
+        Runnable finished = () -> {
+            if (pending.decrementAndGet() != 0) return;
+            seatTypes.clear();
+            dimensionRefresh.clear();
+            if (bedrockSeats != null) bedrockSeats.clear();
+            if (driverCarrierRotation != null) driverCarrierRotation.clear();
+        };
+        for (Session session : retired) uninstall(session, finished);
+        finished.run();
     }
 
 }

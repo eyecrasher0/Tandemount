@@ -17,7 +17,7 @@ import struct
 import urllib.request
 import zipfile
 from cache_servers import java_for
-from project_metadata import metadata, artifact_name
+from project_metadata import artifact_name, geyser_target, metadata, release_project
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = Path(os.environ.get("TANDEMOUNT_CACHE", ROOT / ".agents" / "cache")) / "modern"
@@ -708,6 +708,25 @@ def mapped_table(target, platform):
                 break
         if "h.earlyTransfer" not in table: raise ValueError("Exact native transfer guard unavailable: " + version)
     table["h.pairing"] = table["m.tracker.pairing"]
+    if geyser_target(release_project(), version, platform):
+        for key, owner, name, parameters in (
+            ("geyserJoin", "PlayerList", "placeNewPlayer",
+             "net.minecraft.network.Connection,net.minecraft.server.level.ServerPlayer,net.minecraft.server.network.CommonListenerCookie"),
+            ("geyserSend", "Connection", "doSendPacket",
+             "net.minecraft.network.protocol.Packet,io.netty.channel.ChannelFutureListener,boolean"),
+        ):
+            member = methods.get((CLASSES[owner], name, parameters))
+            if not present(member):
+                raise ValueError("Exact Geyser connection hook unavailable: " + key)
+            table["h." + key] = mapped_member(member)
+        for key, owner, field in (
+            ("TrackedEntity.seenBy", "net.minecraft.server.level.ChunkMap$TrackedEntity", "seenBy"),
+            ("TrackedEntity.chunkMap", "net.minecraft.server.level.ChunkMap$TrackedEntity", "this$0"),
+            ("ChunkMap.entityMap", "net.minecraft.server.level.ChunkMap", "entityMap"),
+            ("ServerCommonPacketListenerImpl.connection", "net.minecraft.server.network.ServerCommonPacketListenerImpl", "connection"),
+            ("EntityType.PLAYER", "net.minecraft.world.entity.EntityTypes", "PLAYER"),
+        ):
+            table["f." + key] = mapped_member(fields[(owner, field)], True)
     dirty = methods.get((CLASSES["ServerEntity"], "sendDirtyEntityData", ""))
     if dirty is not None: table["h.dirtyData"] = mapped_member(dirty)
     table["attachment"] = ("scaled-native-chain" if "f.Attributes.SCALE" in table
@@ -886,6 +905,8 @@ config="tandemount.mixins.json"
     if fixture_classes.exists(): shutil.rmtree(fixture_classes)
     fixture_classes.mkdir()
     fixture_sources = list((ROOT / "mod-common/src/test/java").rglob("*.java"))
+    if "h.geyserSend" not in table:
+        fixture_sources = [path for path in fixture_sources if path.name != "GeyserRideFixture.java"]
     if platform == "fabric":
         fixture_metadata = dict(mod, id="tandemount_fixture", name=identity["name"] + " disposable test fixture", entrypoints={}, mixins=[])
         fixture_metadata["depends"] = dict(mod["depends"], tandemount="=" + identity["version"])

@@ -41,8 +41,9 @@ implementation. Implementers must not open predecessor sources or archives.
   The attachment must exist on the server and in the vanilla client's passenger
   graph. An independently positioned seat following the horse does not satisfy
   this request. The first rider must retain ordinary horse controls.
-- Install on the server only. Unmodified clients can connect; no resource pack,
-  client mod, custom entity registry entry, or external plugin is required.
+- Install on the server only. Unmodified Java Edition clients can connect without
+  a resource pack, client mod, custom entity registry entry, or external plugin.
+  For Bedrock Edition, see the [Geyser setup](INSTALL.md#bedrock-edition-through-geyser).
 - The extra seat cannot take damage, be attacked or interacted with as loot,
   become a saved world artifact, interfere with driver control, or remain after
   either rider's death, departure, disconnect, world change, horse death/removal,
@@ -117,9 +118,9 @@ not only a metadata declaration.
 
 ## Publication preparation standard — 17 November 2026
 
-The owner's current instruction is preparation for publication, using their
-EyeCrasher mod/plugin standard. Do not push source, create a PR/release, upload
-to a platform, or change an existing server during this preparation stage.
+The owner required the EyeCrasher mod/plugin standard during publication
+preparation. That stage prohibited source pushes, PRs, releases, platform
+uploads, and changes to existing servers.
 The earlier personal-test publication gate remains in force.
 
 - Keep `/tandemount` as the only project command root. Provide `reload` and

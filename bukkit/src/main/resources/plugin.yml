@@ -6,6 +6,7 @@ description: Share an ordinary horse with a second rider. Server only.
 website: https://github.com/eyecrasher0/Tandemount
 folia-supported: true
 api-version: '1.13'
+softdepend: [Geyser-Spigot]
 commands:
   tandemount:
     description: Tandemount help and seat settings
