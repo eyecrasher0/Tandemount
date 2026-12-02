@@ -55,7 +55,27 @@ public final class NativeHooks implements IMixinConfigPlugin, Opcodes {
         return new MethodInsnNode(INVOKESTATIC, RUNTIME, method, descriptor, false);
     }
     private static void patch(MethodNode method, String kind) {
-        if (kind.equals("helperTransfer") || kind.equals("earlyTransfer")) {
+        if (kind.equals("geyserJoin")) {
+            InsnList code = new InsnList();
+            code.add(new VarInsnNode(ALOAD, 1));
+            code.add(new VarInsnNode(ALOAD, 2));
+            code.add(call("geyserJoin", "(Ljava/lang/Object;Ljava/lang/Object;)V"));
+            method.instructions.insert(code);
+        } else if (kind.equals("geyserSend")) {
+            InsnList code = new InsnList();
+            LabelNode send = new LabelNode();
+            code.add(new VarInsnNode(ALOAD, 0));
+            code.add(new VarInsnNode(ALOAD, 1));
+            code.add(call("geyserPacket", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"));
+            code.add(new TypeInsnNode(CHECKCAST, Type.getArgumentTypes(method.desc)[0].getInternalName()));
+            code.add(new VarInsnNode(ASTORE, 1));
+            code.add(new VarInsnNode(ALOAD, 1));
+            code.add(new JumpInsnNode(IFNONNULL, send));
+            code.add(new InsnNode(RETURN));
+            code.add(send);
+            code.add(new FrameNode(F_SAME, 0, null, 0, null));
+            method.instructions.insert(code);
+        } else if (kind.equals("helperTransfer") || kind.equals("earlyTransfer")) {
             InsnList guard = new InsnList();
             LabelNode ordinary = new LabelNode();
             guard.add(new VarInsnNode(ALOAD, 0));

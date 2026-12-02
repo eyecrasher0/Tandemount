@@ -12,7 +12,7 @@ import sys
 import threading
 
 from cache_servers import ROOT
-from project_metadata import artifact_name
+from project_metadata import artifact_name, release_project, release_targets
 from runtime_storage import installed_identity
 
 
@@ -40,7 +40,8 @@ def attachment_runner_helpers():
 
 
 def sources(mode):
-    folders = ("mod-common/src", "fabric/src", "forge/src", "neoforge/src") if mode == "modern" else ("bukkit/src",)
+    folders = (("mod-common/src", "fabric/src", "forge/src", "neoforge/src") if mode == "modern"
+               else ("bukkit/src", "mod-common/src/main/java/dev/eyecrasher/tandemount/geyser"))
     files = [path for folder in folders for path in (ROOT / folder).rglob("*") if path.is_file()]
     names = (["modern-build.py", "modern-native.py", "modern-client.py", "vanilla_protocol.py", "runtime_storage.py"]
              if mode == "modern" else ["plugin-build.py", "plugin-runtime.py", "vanilla_protocol.py", "runtime_storage.py"])
@@ -50,7 +51,7 @@ def sources(mode):
     else:
         files += modern_runner_helpers()
     files += attachment_runner_helpers()
-    files += [ROOT / "platforms.json", ROOT / "project.json", ROOT / "LICENSE",
+    files += [ROOT / "platforms.json", ROOT / "project.json", ROOT / "release/project.json", ROOT / "LICENSE",
               ROOT / "tools/project_metadata.py"]
     hasher = hashlib.sha256()
     for path in sorted(set(files)):
@@ -131,6 +132,7 @@ def main():
                         help="First loopback port for the plugin workers")
     parser.add_argument("--versions", nargs="+")
     parser.add_argument("--platforms", nargs="+")
+    parser.add_argument("--release-targets", action="store_true", help="Run Java checks only for the current release scope")
     parser.add_argument("--exclude", action="append", default=[], help="Skip platform@minecraft reserved by another worker")
     parser.add_argument("--accept-eula", action="store_true")
     parser.add_argument("--resume", action="store_true")
@@ -149,6 +151,7 @@ def main():
     if args.cache:
         env["TANDEMOUNT_CACHE"] = str(args.cache.resolve())
     matrix = json.loads((ROOT / "platforms.json").read_text())
+    selected = release_targets(matrix, release_project()) if args.release_targets else None
     by_version = {target["minecraft"]: target for target in matrix["targets"]}
     cache = Path(env.get("TANDEMOUNT_CACHE", ROOT / ".agents/cache"))
     platforms = ["fabric", "forge", "neoforge"] if args.mode == "modern" else ["paper", "spigot", "purpur", "folia"]
@@ -160,13 +163,20 @@ def main():
                if (not args.versions or t["minecraft"] in args.versions)
                and (args.mode != "modern" or t["minecraft"] not in {"1.7.10", "1.8.9", "1.12.2"})
                for p in platforms if t["platforms"][p]["available"]
+               and (selected is None or (t["minecraft"], p) in selected)
                and p + "@" + t["minecraft"] not in args.exclude]
     fingerprint = sources(args.mode)
-    if args.mode == "plugins":
-        command = [sys.executable, "tools/plugin-build.py", "--all", "--fixture"]
-        code = run_process(command, output / "build-all.log", env, args.timeout)
+    if args.mode == "plugins" and (targets or not args.release_targets):
+        command = [sys.executable, "tools/plugin-build.py", "--fixture"]
+        if args.release_targets:
+            for version in dict.fromkeys(version for version, _ in targets):
+                command.extend(("--minecraft", version))
+        else:
+            command.append("--all")
+        log = output / "build-all.log"
+        code = run_process(command, log, env, args.timeout)
         if code != 0:
-            raise SystemExit("Plugin build failed; see " + str(output / "build-all.log"))
+            raise SystemExit("Plugin build failed; see " + str(log))
     lock = threading.Lock()
     records = []
 

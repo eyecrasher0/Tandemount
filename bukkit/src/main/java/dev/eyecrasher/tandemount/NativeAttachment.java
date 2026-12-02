@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package dev.eyecrasher.tandemount;
 
+import dev.eyecrasher.tandemount.geyser.GeyserSeatPackets;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import java.lang.reflect.*;
@@ -66,6 +67,11 @@ final class NativeAttachment {
     }
 
     private String alias(String key) { return mappings.getProperty(access.minecraft + "." + key); }
+    GeyserSeatPackets geyserPackets() throws ReflectiveOperationException {
+        Object playerType = NativeAccess.vanillaEntityType(access.seatConstructor.getParameterTypes()[0],
+                "minecraft:player", "PLAYER");
+        return new GeyserSeatPackets(spacer.getDeclaringClass().getSuperclass(), interactionType, playerType);
+    }
     Object root(Entity entity) throws ReflectiveOperationException { return mapped(Reflect.handle(entity), "getRootVehicle", "rootVehicle"); }
     Object controller(Entity entity) throws ReflectiveOperationException { return mapped(Reflect.handle(entity), "getControllingPassenger", "controller"); }
     void positionRider(Object parent, Object rider) throws ReflectiveOperationException { mapped(parent, "positionRider", "positionRider", rider); }

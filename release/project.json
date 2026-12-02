@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "Tandemount",
   "id": "tandemount",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "EyeCrasher",
   "license": "GPL-3.0-only",
   "repository": "eyecrasher0/Tandemount",
@@ -11,6 +11,14 @@
   "source_url": "https://github.com/eyecrasher0/Tandemount",
   "issues_url": "https://github.com/eyecrasher0/Tandemount/issues",
   "requested_minecraft_versions": 38,
+  "geyser_targets": {
+    "1.0.1": {
+      "bukkit_minimum": "1.20.5",
+      "java_minecraft": "26.3",
+      "bukkit_platforms": ["paper", "spigot", "purpur", "folia"],
+      "mod_platforms": ["fabric", "neoforge"]
+    }
+  },
   "modrinth_requested_visibility": "unlisted",
   "modrinth_disclosures": [
     "ai_content_code",

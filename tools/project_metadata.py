@@ -22,6 +22,44 @@ def metadata(root=ROOT):
     return value
 
 
+def release_project(root=ROOT):
+    project = json.loads((root / "release/project.json").read_text(encoding="utf-8"))
+    if project["version"] != metadata(root)["version"]:
+        raise ValueError("Publication and build metadata name different releases")
+    return project
+
+
+def release_manifest(version):
+    return ROOT / "build/release" / version / "latest-artifacts.json"
+
+
+def release_state(version):
+    return ROOT / ".agents/release" / version
+
+
+def geyser_target(project, minecraft, platform):
+    scope = project.get("geyser_targets", {}).get(project["version"])
+    if scope is None:
+        return None
+    java = scope["java_minecraft"]
+    if platform in scope["mod_platforms"] and minecraft == java:
+        return "geyser-" + platform, False
+    if platform in scope["bukkit_platforms"]:
+        game, minimum, maximum = (tuple(map(int, value.split(".")))
+                                  for value in (minecraft, scope["bukkit_minimum"], java))
+        if minimum <= game <= maximum:
+            return "geyser-spigot", minecraft != java
+    return None
+
+
+def release_targets(matrix, project):
+    geyser_release = project["version"] in project.get("geyser_targets", {})
+    return {(target["minecraft"], platform)
+            for target in matrix["targets"]
+            for platform, state in target["platforms"].items()
+            if state["available"] and (not geyser_release or geyser_target(project, target["minecraft"], platform))}
+
+
 def artifact_name(platform, minecraft, version=None):
     """Return one safe exact-game runtime filename; fixtures use other names."""
     identity = metadata()

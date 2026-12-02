@@ -1,7 +1,8 @@
 # Installation and commands
 
-Choose a download only if the release table lists your exact Minecraft release
-and server platform. [Verified 1.0.0 downloads](../README.md#choose-your-server-build)
+Choose a download verified for your exact Minecraft release and server
+platform. [Verified 1.0.0 downloads](../README.md#choose-your-server-build) ·
+[1.0.1 through Geyser](#bedrock-edition-through-geyser)
 
 Put the Bukkit JAR in `plugins/` on Paper, Spigot, Purpur, or Folia. Put the
 Fabric, Forge, or NeoForge JAR in `mods/`. Start the server normally. Clients
@@ -88,3 +89,20 @@ world; exact native verification remains a release requirement.
 On Paper 26.3, a horse's Nether portal transfer ends the second seat. The driver
 stays on the horse and the second player arrives unmounted at the portal exit,
 where they can join the horse again.
+
+## Bedrock Edition through Geyser
+
+Choose the Tandemount 1.0.1 JAR for the exact Minecraft release and server
+platform listed in its verification report.
+[Tandemount 1.0.1 downloads](https://github.com/eyecrasher0/Tandemount/releases/tag/tandemount-1.0.1) ·
+[Verified game and platform pairs](https://github.com/eyecrasher0/Tandemount/releases/download/tandemount-1.0.1/verification.json)
+
+Install Geyser on the same server as Tandemount so Tandemount can use its local
+API. Use Geyser's in-process connection to match the verified setup. The
+Geyser-Spigot targets start at Minecraft 1.20.5. Install ViaVersion on those
+servers when the server uses an older Java protocol than Geyser. Use the
+matching Geyser-Fabric or Geyser-NeoForge mod for the respective 26.3 build.
+[Geyser setup and supported server versions](https://geysermc.org/wiki/geyser/supported-versions/)
+
+Geyser viewers receive a rear seat at the same passenger position as the
+server's native attachment. Both players use the ordinary riding controls.

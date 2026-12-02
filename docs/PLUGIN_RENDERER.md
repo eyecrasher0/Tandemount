@@ -1,9 +1,9 @@
 # Plugin seat and passenger rendering
 
 The helper seat is a native vanilla nonliving entity. The adapter for 1.19.4 and
-later uses a BARRIER
-block display in the same native vehicle graph on the server and vanilla client,
-with the ordinary horse as its shared root.
+later uses a BARRIER block display in the same native vehicle graph on the
+server and Java Edition clients, with the ordinary horse as its shared root.
+[Bedrock seat projection](PROVENANCE.md#local-geyser-rear-seat-display)
 
 ```text
 horse ─ first player (ordinary driver)

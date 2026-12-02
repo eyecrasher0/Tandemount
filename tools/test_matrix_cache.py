@@ -1,11 +1,15 @@
 """Exercise native-evidence reuse after byte-identical target rebuilds."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import matrix_verify
 from matrix_verify import rebuilt_cache, same_source_cache, runner_sources, sources, sha
 
 
@@ -71,6 +75,33 @@ class MatrixCacheTest(unittest.TestCase):
                                                     'old-source', 'same-runner', self.fixture, self.server))
 
 
+class PluginBuildSelectionTest(unittest.TestCase):
+    def test_release_mode_builds_only_selected_bukkit_versions(self):
+        with tempfile.TemporaryDirectory() as output:
+            args = ["matrix_verify.py", "--mode", "plugins", "--accept-eula", "--output", output,
+                    "--platforms", "paper", "spigot", "--versions", "1.7.10", "1.20.5", "26.3"]
+            for flags, expected in (
+                (["--release-targets"], ["--fixture", "--minecraft", "1.20.5", "--minecraft", "26.3"]),
+                ([], ["--fixture", "--all"]),
+            ):
+                with (self.subTest(flags=flags), patch.object(sys, "argv", args + flags),
+                      patch("matrix_verify.run_process", return_value=1) as run):
+                    with self.assertRaisesRegex(SystemExit, "Plugin build failed"):
+                        matrix_verify.main()
+                    command = run.call_args.args[0]
+                    self.assertEqual(command[1:], ["tools/plugin-build.py", *expected])
+
+    def test_empty_release_selection_does_not_run_a_build(self):
+        with tempfile.TemporaryDirectory() as output:
+            args = ["matrix_verify.py", "--mode", "plugins", "--accept-eula", "--release-targets",
+                    "--output", output, "--versions", "1.7.10"]
+            with (patch.object(sys, "argv", args), patch("matrix_verify.run_process") as run,
+                  redirect_stdout(StringIO()) as stdout):
+                self.assertEqual(matrix_verify.main(), 0)
+                run.assert_not_called()
+                self.assertEqual(json.loads(stdout.getvalue())["requested"], 0)
+
+
 class RunnerFingerprintTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -83,6 +114,7 @@ class RunnerFingerprintTest(unittest.TestCase):
             self.write('tools/' + name, 'initial runner input')
         self.write('platforms.json', '{}')
         self.write('project.json', '{"version":"1.0.0"}')
+        self.write('release/project.json', '{"version":"1.0.0"}')
         self.write('LICENSE', 'license fixture')
         self.write('bukkit/src/test/client/ClientProbe.java', 'initial standalone client probe input')
         self.write('forge/legacy/client-test/ClientChecks.java', 'initial legacy vanilla client probe input')

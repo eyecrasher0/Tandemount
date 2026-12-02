@@ -17,6 +17,8 @@ public final class TandemRuntime {
     public static final Settings SETTINGS = new Settings();
     private static boolean initialized;
     private static boolean failed;
+    private static boolean checkedGeyser;
+    private static volatile GeyserModSeats bedrockSeats;
     private static long ticks;
     private TandemRuntime() {}
     public static void initialize() {
@@ -26,6 +28,27 @@ public final class TandemRuntime {
         catch (Exception exception) { failed = true; log("Configuration rejected; riding disabled. " + exception.getClass().getSimpleName()); }
     }
     public static boolean isSeat(Object entity) { return SEATS.contains(entity); }
+
+    public static void geyserJoin(Object connection, Object player) {
+        if (!checkedGeyser) {
+            checkedGeyser = true;
+            GeyserModSeats opened = GeyserModSeats.open();
+            synchronized (TandemRuntime.class) { bedrockSeats = opened; }
+            if (opened != null) log("Geyser rear-seat projection enabled.");
+        }
+        GeyserModSeats adapter = bedrockSeats;
+        if (adapter == null) return;
+        try { adapter.joined(connection, player); }
+        catch (Exception failure) { error("Geyser viewer registration", failure); }
+    }
+
+    public static Object geyserPacket(Object connection, Object packet) {
+        GeyserModSeats adapter = bedrockSeats;
+        if (adapter == null) return packet;
+        try { return adapter.project(connection, packet); }
+        catch (Exception failure) { error("Geyser rear-seat packet", failure); return packet; }
+    }
+
     static void dimensionsChanged(Object entity) { if (isSeat(entity)) DIMENSIONS_DIRTY.add(entity); }
     private static Object posePacket(Object entity) throws Exception {
         Object value = Names.call("data.value", null, Names.field("Entity.DATA_POSE", null), Names.call("entity.getPose", entity));
@@ -96,6 +119,8 @@ public final class TandemRuntime {
             RIDES.put(horse, ride); // Only this ride's registered anchor receives capacity.
             try {
                 if (!destinationLoaded(ride)) { remove(ride); return original; }
+                if (bedrockSeats != null) try { bedrockSeats.add(ride); }
+                catch (Exception failure) { error("Geyser rear-seat registration", failure); }
                 attachment.mount(level);
                 if (!valid(ride)) { remove(ride); return original; }
                 debug("Ride opened");
@@ -163,6 +188,8 @@ public final class TandemRuntime {
     private static boolean update(Ride ride) throws Exception {
         if (!destinationLoaded(ride)) return false;
         ride.attachment.update(false);
+        if (bedrockSeats != null) try { bedrockSeats.move(ride, TRACKERS.get(ride.seat)); }
+        catch (Exception failure) { error("Geyser rear-seat position", failure); }
         return true;
     }
     public static boolean allowHelperPassenger(Object horse, Object passenger) {
@@ -190,6 +217,7 @@ public final class TandemRuntime {
     public static void tick(Object server) {
         initialize();
         ticks++;
+        if (bedrockSeats != null && ticks % 20 == 0) bedrockSeats.cleanup();
         if (SERVERS.add(server)) {
             try { AdminCommands.register(server); }
             catch (Exception exception) { error("Command registration", exception); }
@@ -201,6 +229,8 @@ public final class TandemRuntime {
         if (Boolean.getBoolean("tandemount.networktest")) fixture("ProtocolEvidence", server);
         if (Boolean.getBoolean("tandemount.selftest")) fixture("NativeTests", server);
         if (Boolean.getBoolean("tandemount.networktest")) fixture("ModernWireTests", server);
+        if (Names.TABLE.containsKey("h.geyserSend") && Boolean.getBoolean("tandemount.geysertest"))
+            fixture("GeyserRideFixture", server);
     }
     private static void fixture(String name, Object server) {
         try { Class.forName("dev.eyecrasher.tandemount.modern.fixture." + name).getMethod("tick", Object.class, long.class).invoke(null, server, ticks); }
@@ -209,6 +239,13 @@ public final class TandemRuntime {
     public static void stop(Object server) {
         for (Ride ride : new ArrayList<Ride>(RIDES.values())) remove(ride);
         SERVERS.remove(server);
+        checkedGeyser = false;
+        GeyserModSeats adapter = bedrockSeats;
+        if (adapter != null) adapter.afterWrites(() -> {
+            synchronized (TandemRuntime.class) {
+                if (bedrockSeats == adapter) bedrockSeats = null;
+            }
+        });
     }
     public static boolean helperTransfer(Object entity, Object transition) {
         if (!isSeat(entity)) return false;
@@ -244,6 +281,8 @@ public final class TandemRuntime {
     private static void remove(Ride ride) {
         RIDES.remove(ride.horse);
         for (int index = ride.attachment.helpers.length - 1; index >= 0; index--) discardSeat(ride.attachment.helpers[index]);
+        if (bedrockSeats != null) try { bedrockSeats.remove(ride); }
+        catch (Exception failure) { error("Geyser rear-seat retirement", failure); }
         debug("Ride closed");
     }
     private static void discardSeat(Object seat) {
@@ -275,7 +314,7 @@ public final class TandemRuntime {
         log(action + ": " + exception.getClass().getSimpleName());
         if (Boolean.getBoolean("tandemount.selftest")) exception.printStackTrace();
     }
-    private static final class Ride {
+    static final class Ride {
         final Object horse, driver, rider, seat, level;
         final NativeAttachment attachment;
         Ride(Object horse, Object driver, Object rider, NativeAttachment attachment, Object level) { this.horse=horse; this.driver=driver; this.rider=rider; this.attachment=attachment; this.seat=attachment.seat; this.level=level; }
