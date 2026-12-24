@@ -1,6 +1,6 @@
 # Exact platform availability
 
-Upstream availability checked on 2026-11-13. Available does not mean implemented or tested. Release evidence is tracked separately.
+Upstream availability checked on 2026-12-24. Available does not mean implemented or tested. Release evidence is tracked separately.
 
 | Minecraft | Java | Paper | Spigot | Purpur | Folia | Fabric | Forge | Neoforge |
 |---|---|---|---|---|---|---|---|---|
@@ -42,6 +42,8 @@ Upstream availability checked on 2026-11-13. Available does not mean implemented
 | 26.1.2 | 25 | available | available | available | available | available | available | available |
 | 26.2 | 25 | available | available | available | available | available | available | available |
 | 26.3 | 25 | available | available | available | available | available | available | available |
+| 26.4 | 25 | available | — | available | — | available | available | available |
+| 26.4.1 | 25 | available | available | available | — | available | available | available |
 
 Official sources:
 

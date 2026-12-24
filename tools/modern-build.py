@@ -331,6 +331,7 @@ ALIASES = {
     "entity.blockPosition": ("Entity", "blockPosition", ""),
     "server.commands": ("MinecraftServer", "getCommands", ""),
     "commands.dispatcher": ("Commands", "getDispatcher", ""),
+    "argument.greedy": ("StringArgument", "greedyString", ""),
     "source.permission": ("CommandSourceStack", "hasPermission", "int"),
     "source.server": ("CommandSourceStack", "getServer", ""),
     "source.message": ("CommandSourceStack", "sendSystemMessage", "net.minecraft.network.chat.Component"),
@@ -354,6 +355,7 @@ ALIASES = {
     "client.default": ("ClientInformation", "createDefault", ""),
     "cookie.initial": ("CommonListenerCookie", "createInitial", "com.mojang.authlib.GameProfile,boolean"),
     "level.chunk": ("Level", "getChunk", "int,int"),
+    "level.force": ("ServerLevel", "setChunkForced", "int,int,boolean"),
     "living.equip": ("LivingEntity", "setItemSlot", "net.minecraft.world.entity.EquipmentSlot,net.minecraft.world.item.ItemStack"),
     "source.permissions": ("CommandSourceStack", "permissions", ""),
     "permissions.has": ("PermissionSet", "hasPermission", "net.minecraft.server.permissions.Permission"),
@@ -422,6 +424,7 @@ CLASSES = {
     "AgeableMob": "net.minecraft.world.entity.AgeableMob",
     "MinecraftServer": "net.minecraft.server.MinecraftServer",
     "Commands": "net.minecraft.commands.Commands",
+    "StringArgument": "net.minecraft.commands.arguments.StringArgument",
     "CommandSourceStack": "net.minecraft.commands.CommandSourceStack",
     "Component": "net.minecraft.network.chat.Component",
     "InteractionResult": "net.minecraft.world.InteractionResult",
@@ -708,6 +711,14 @@ def mapped_table(target, platform):
                 break
         if "h.earlyTransfer" not in table: raise ValueError("Exact native transfer guard unavailable: " + version)
     table["h.pairing"] = table["m.tracker.pairing"]
+    if "m.commands.dispatcher" not in table:
+        # 26.4 converts the finished tree into separate parse and suggestion
+        # trees. Commands can only be added while vanilla registers its own.
+        member = methods.get((CLASSES["Commands"], "registerVanillaCommands",
+                              "com.mojang.brigadier.CommandDispatcher,net.minecraft.commands.Commands$CommandSelection,net.minecraft.commands.CommandBuildContext"))
+        if not present(member):
+            raise ValueError("Exact command registration hook unavailable: " + version)
+        table["h.commandTree"] = mapped_member(member)
     if geyser_target(release_project(), version, platform):
         for key, owner, name, parameters in (
             ("geyserJoin", "PlayerList", "placeNewPlayer",

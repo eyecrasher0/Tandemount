@@ -84,7 +84,7 @@ implementation. Implementers must not open predecessor sources or archives.
 1.20, 1.20.1, 1.20.2, 1.20.3, 1.20.4, 1.20.5, 1.20.6,
 1.21, 1.21.1, 1.21.2, 1.21.3, 1.21.4, 1.21.5,
 1.21.6, 1.21.7, 1.21.8, 1.21.9, 1.21.10, 1.21.11,
-26.1, 26.1.1, 26.1.2, 26.2, 26.3.
+26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4, 26.4.1.
 
 Mods: Forge, Fabric, NeoForge wherever the loader supports that exact release.
 The three oldest releases use Forge for mods. Plugins: Paper, Spigot, Purpur,
@@ -103,7 +103,7 @@ not only a metadata declaration.
   separately. Do not present synthetic observers as human visual confirmation.
 - Use official SDKs and primary API/mapping documentation. Record provenance.
 - Apply the final seating, client-lifetime, attachment, movement, settings-menu,
-  defaults, and lifecycle fixes throughout the 38-release port. A native API
+  defaults, and lifecycle fixes throughout the 40-release port. A native API
   capability difference must be demonstrated on that exact game and recorded;
   do not silently omit the requested behavior or claim an independent follower
   is a native attachment. For the 13 requested releases before 1.19.4, the

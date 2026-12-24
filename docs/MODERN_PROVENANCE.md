@@ -390,3 +390,29 @@ received horse-root passenger graph, and checks for independent helper
 position packets. Hash-bound original-client lifetime/motion checks and human
 visual review are separate gates. Before 1.19.4 the native height capability
 remains unresolved and is not reported as successful behavior.
+
+## Minecraft 26.4 and 26.4.1
+
+The official 26.3, 26.4, and 26.4.1 JARs and the declared Paper, Purpur,
+Spigot, Fabric, Forge, and NeoForge SDKs were the only inputs. Bytecode
+inspection found these differences that Tandemount depends on:
+
+- `Commands.getDispatcher()` is gone. `Commands` converts its tree while it is
+  constructed, so `/tandemount` joins in `Commands.registerVanillaCommands`.
+  The converter accepts `StringArgument.greedyString()` and rejects
+  Brigadier's own string argument.
+- `VecDelta.Stepped` takes a second boolean. False keeps the 26.3 behavior.
+- `Entity.lerpHeadTo` no longer takes a step count.
+- A new living entity's random heading covers a full circle. Before 26.4 the
+  constructor passed radians to a method that expects degrees.
+- During login, `setup_compression` only announces the threshold. A flag in
+  `login_finished` enables compression after the client acknowledges it.
+
+NeoForge 26.4.0.34-beta and 26.4.1.5-beta sometimes reject a vanilla login
+with a `neoforge:vanilla_filter` pipeline error. This also happens on a clean
+server without mods. The wire test retries only that logged failure and
+records the number of retries.
+
+The 1.0.2 plugin tests used Spigot 26.3 revision `4666`, CraftBukkit
+`ffc5805ed21237ae9a9f55abadf14624270a3d4b`, which replaced revision `4664`
+upstream.

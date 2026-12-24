@@ -115,6 +115,11 @@ public final class NativeTests {
         Object entityType = Names.field("EntityType.HORSE", null);
         Object horse = Names.type("Horse").getConstructor(Names.type("EntityType"), Names.type("Level")).newInstance(entityType, level);
         Names.call("entity.position", horse, x, 80.0, 8.5);
+        // New living entities get a random heading, a full circle since 26.4.
+        if (Names.has("entity.rotation")) Names.call("entity.rotation", horse, 0F);
+        // The body turns toward the head, so an idle horse must face one way.
+        if (Names.has("entity.headRotation")) Names.call("entity.headRotation", horse, 0F);
+        if (Names.hasField("LivingEntity.yBodyRot")) Names.field("LivingEntity.yBodyRot", horse, 0F);
         Names.call("horse.tame", horse, true);
         Names.call("horse.age", horse, 0);
         // Native saddle API changed to equipment slots in recent releases.
@@ -314,7 +319,9 @@ public final class NativeTests {
         check(NativeAttachment.available(), NativeAttachment.nativeAvailable() ? "exact-game-supports-continuous-native-attachment-height" : "exact-game-supports-marker-cloud-follower");
         settingsDefaults();
         Object level = Names.call("server.overworld", server);
-        // Acquire an already-generated spawn chunk for this disposable fixture only.
+        // Hold an already-generated spawn chunk for this disposable fixture only.
+        // Fixture players carry no chunk tickets, and a plain lookup expires.
+        if (Names.has("level.force")) Names.call("level.force", level, 0, 0, true);
         if (Names.has("level.chunk")) Names.call("level.chunk", level, 0, 0);
         nativeHelperTransfer(server, level);
         Object driver = player(server, level, 1), rider = player(server, level, 2), third = player(server, level, 3);
@@ -596,10 +603,25 @@ public final class NativeTests {
         check(TandemRuntime.rideCount() == 1, "shutdown-fixture-leaves-active-ride");
     }
     private static int command(Object source, String command) throws Exception {
-        Object server = Names.call("source.server", source);
-        Object dispatcher = Names.call("commands.dispatcher", Names.call("server.commands", server));
-        @SuppressWarnings("unchecked") com.mojang.brigadier.CommandDispatcher<Object> nativeDispatcher = (com.mojang.brigadier.CommandDispatcher<Object>) dispatcher;
-        return nativeDispatcher.execute("tandemount " + command, source);
+        return dispatch(Names.call("source.server", source), source, "tandemount " + command);
+    }
+    @SuppressWarnings("unchecked") static int dispatch(Object server, Object source, String command) throws Exception {
+        Object commands = Names.call("server.commands", server);
+        if (Names.has("commands.dispatcher"))
+            return ((com.mojang.brigadier.CommandDispatcher<Object>) Names.call("commands.dispatcher", commands)).execute(command, source);
+        // 26.4 executes through its native parser and reports by callback.
+        int[] result = {Integer.MIN_VALUE};
+        Class<?> callback = Class.forName("net.minecraft.commands.CommandResultCallback");
+        Object recorder = java.lang.reflect.Proxy.newProxyInstance(callback.getClassLoader(), new Class<?>[] {callback}, (proxy, method, args) -> {
+            if (method.isDefault()) return java.lang.reflect.InvocationHandler.class.getMethod("invokeDefault", Object.class, java.lang.reflect.Method.class, Object[].class).invoke(null, proxy, method, args);
+            if (method.getDeclaringClass() == Object.class) return method.getName().equals("toString") ? "fixture" : method.getName().equals("hashCode") ? (Object) 0 : (Object) (proxy == args[0]);
+            if (args != null && args.length == 2) result[0] = (Integer) args[1];
+            return null;
+        });
+        Object recorded = source.getClass().getMethod("withCallback", callback).invoke(source, recorder);
+        commands.getClass().getMethod("performPrefixedCommand", source.getClass(), String.class).invoke(commands, recorded, command);
+        if (result[0] == Integer.MIN_VALUE) throw new IllegalStateException("Native command reported no result: " + command);
+        return result[0];
     }
     private static java.util.Properties properties(java.nio.file.Path path) throws Exception {
         java.util.Properties value = new java.util.Properties();

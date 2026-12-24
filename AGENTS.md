@@ -15,7 +15,7 @@ Independent server-side horse sharing implementation, by EyeCrasher, GPL-3.0-onl
 - Keep `.agents/`, credentials, local game worlds, downloaded game binaries,
   dependency caches, and operational evidence out of Git.
 - No work on the running KopajStvaraj server is authorized by this task.
-- Requested scope: all 38 exact versions in `docs/BEHAVIOR.md`, with Forge,
+- Requested scope: all 40 exact versions in `docs/BEHAVIOR.md`, with Forge,
   Fabric, NeoForge, Paper, Spigot, Purpur, and Folia where the upstream exists.
   An upstream being available is not evidence of compatibility. Test real
   runtimes and record the exact artifact hash, game version, and platform.

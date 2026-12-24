@@ -1,6 +1,7 @@
 package dev.eyecrasher.tandemount.modern;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
@@ -11,12 +12,14 @@ import java.util.List;
 /** Vanilla Brigadier commands; admin uses native operator permission level 2. */
 public final class AdminCommands {
     private AdminCommands() {}
-    @SuppressWarnings("unchecked") public static void register(Object server) throws Exception {
-        Object commands = Names.call("server.commands", server);
-        CommandDispatcher<Object> dispatcher = (CommandDispatcher<Object>) Names.call("commands.dispatcher", commands);
+    @SuppressWarnings("unchecked") public static void register(Object commandDispatcher) throws Exception {
+        CommandDispatcher<Object> dispatcher = (CommandDispatcher<Object>) commandDispatcher;
         LiteralArgumentBuilder<Object> root = LiteralArgumentBuilder.literal("tandemount");
         root.executes(context -> execute(context.getSource(), "help"));
-        root.then(RequiredArgumentBuilder.<Object, String>argument("action", StringArgumentType.greedyString())
+        // 26.4 rejects Brigadier's own argument types and wraps them instead.
+        ArgumentType<String> action = Names.has("argument.greedy")
+                ? (ArgumentType<String>) Names.call("argument.greedy", null) : StringArgumentType.greedyString();
+        root.then(RequiredArgumentBuilder.<Object, String>argument("action", action)
             .executes(context -> execute(context.getSource(), StringArgumentType.getString(context, "action"))));
         dispatcher.register(root);
     }

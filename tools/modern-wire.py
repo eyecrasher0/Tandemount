@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import struct
 import time
 from vanilla_protocol import VanillaClient, load_ids, read_varint, varint, text
@@ -18,6 +19,12 @@ CONTROLS = {
     "Rear [-]": "/tandemount rear -",
     "Rear [+]": "/tandemount rear +",
 }
+
+
+def filter_errors(console):
+    if not console.exists():
+        return 0
+    return len(re.findall(r"^java\.[^\n]*(?:vanilla_filter|VanillaConnectionNetworkFilter)", console.read_text(errors="replace"), re.M))
 
 
 class Client(VanillaClient):
@@ -171,11 +178,21 @@ def main():
         return wait(lambda value: value.get("sequence") == sequence, action)
 
     def connect(name):
-        client = Client(args.port, args.minecraft, ids, name=name, timeout=45, protocol=protocol)
+        for attempt in range(5):
+            console = directory / "console.log"
+            before = filter_errors(console)
+            client = Client(args.port, args.minecraft, ids, name=name, timeout=45, protocol=protocol)
+            outcome = client.verify(timeout=20, remain=.2)
+            if outcome["joined_play"] and not outcome["errors"]:
+                break
+            client.close()
+            # NeoForge 26.4 betas can lose a vanilla login to their own packet
+            # filter race, also without mods. Retry only that logged failure.
+            if attempt == 4 or filter_errors(console) == before:
+                raise AssertionError(outcome)
+            result["neoforge_filter_retries"] = result.get("neoforge_filter_retries", 0) + 1
+            time.sleep(.5)
         clients.append(client)
-        outcome = client.verify(timeout=20, remain=.2)
-        if not outcome["joined_play"] or outcome["errors"]:
-            raise AssertionError(outcome)
         loaded = client.packet("game", "serverbound", "player_loaded", "ServerboundPlayerLoadedPacket")
         if loaded is not None:
             client.send(loaded)

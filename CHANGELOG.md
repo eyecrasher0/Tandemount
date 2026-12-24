@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.2
+
+- Add Minecraft 26.4 and 26.4.1 for Fabric, Forge, NeoForge, Paper, and
+  Purpur, plus Spigot for 26.4.1. The 26.3 files get the same fixes.
+- Mods: keep `/tandemount` available after the vanilla `/reload` command.
+- Mods: with debug logging on, write why a second rider was declined and why
+  a shared ride ended.
+- Plugin: a packet setup failure now affects only the player it happened to.
+  Previously it turned the seat off for the whole server.
+- Plugin: look up native methods once instead of on every packet and tick.
+- Geyser does not support Minecraft 26.4 yet, so the mod files for 26.4 and
+  26.4.1 have no Bedrock support and the plugin is untested with Bedrock there.
+- Known issue: NeoForge 26.4 and 26.4.1 betas sometimes drop players without
+  mods while they join, even on a server without Tandemount. Joining again
+  usually works.
+
 ## 1.0.1
 
 - Show the rear rider to Bedrock players using a local Geyser installation.

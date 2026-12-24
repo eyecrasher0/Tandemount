@@ -17,15 +17,9 @@ the driver stays mounted.
 
 ## Choose your server build
 
-<<<<<<< HEAD
 Select a file for your exact Minecraft version and server platform. Use the Files tab on CurseForge or the assets and compatibility notes in the matching [GitHub release](https://github.com/eyecrasher0/Tandemount/releases).
-=======
-For Tandemount 1.0.1, see [Geyser setup and verified downloads](docs/INSTALL.md#bedrock-edition-through-geyser).
 
-The table below lists Tandemount 1.0.0 builds. Select your exact Minecraft
-release and server platform, put the matching JAR in the indicated folder,
-and restart the server. Players can join with an unmodified Java Edition client.
->>>>>>> origin/main
+Tandemount 1.0.2 covers Minecraft 26.3, 26.4, and 26.4.1. Earlier Minecraft releases use the 1.0.1 or 1.0.0 files. For Bedrock players, see [Geyser setup](docs/INSTALL.md#bedrock-edition-through-geyser).
 
 - **Fabric, Forge or NeoForge.** Put the server mod in `mods/`.
 - **Paper, Spigot, Purpur or Folia.** Put the matching Bukkit plugin in `plugins/`.

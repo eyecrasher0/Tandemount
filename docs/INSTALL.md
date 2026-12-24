@@ -2,6 +2,7 @@
 
 Choose a download verified for your exact Minecraft release and server
 platform. [Verified 1.0.0 downloads](../README.md#choose-your-server-build) ·
+[1.0.2 for Minecraft 26.3 to 26.4.1](https://github.com/eyecrasher0/Tandemount/releases/tag/tandemount-1.0.2) ·
 [1.0.1 through Geyser](#bedrock-edition-through-geyser)
 
 Put the Bukkit JAR in `plugins/` on Paper, Spigot, Purpur, or Folia. Put the
@@ -10,7 +11,7 @@ need no Tandemount installation, resource pack, or custom entity registry. Do
 not install the native-test fixture JARs. Other mods may require client installs.
 
 Use the Java version required by your Minecraft release. The build target matrix
-includes Java requirements and upstream availability for all 38 releases.
+includes Java requirements and upstream availability for all 40 releases.
 [Build target matrix](../BACKPORTS.md)
 
 ## Riding

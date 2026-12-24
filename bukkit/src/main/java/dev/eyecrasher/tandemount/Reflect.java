@@ -3,9 +3,29 @@ package dev.eyecrasher.tandemount;
 
 import java.lang.reflect.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 final class Reflect {
+    // Class.getMethods copies every public method. The packet filter and the
+    // ride tick call it constantly, so keep each class's overloads by name.
+    private static final ClassValue<ConcurrentMap<String, Method[]>> OVERLOADS = new ClassValue<ConcurrentMap<String, Method[]>>() {
+        @Override protected ConcurrentMap<String, Method[]> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<String, Method[]>();
+        }
+    };
     private Reflect() { }
+    private static Method[] overloads(Class<?> type, String name) {
+        ConcurrentMap<String, Method[]> known = OVERLOADS.get(type);
+        Method[] found = known.get(name);
+        if (found == null) {
+            List<Method> matching = new ArrayList<Method>();
+            for (Method method : type.getMethods()) if (method.getName().equals(name)) matching.add(method);
+            found = matching.toArray(new Method[0]);
+            known.put(name, found);
+        }
+        return found;
+    }
     static List<Method> methods(Class<?> type) {
         LinkedHashMap<String, Method> result = new LinkedHashMap<String, Method>();
         for (Class<?> c = type; c != null; c = c.getSuperclass())
@@ -35,7 +55,7 @@ final class Reflect {
     }
     static Object call(Object target, String name, Object... args) throws ReflectiveOperationException {
         Method candidate = null;
-        for (Method m : target.getClass().getMethods()) if (m.getName().equals(name) && compatible(m.getParameterTypes(), args)) {
+        for (Method m : overloads(target.getClass(), name)) if (compatible(m.getParameterTypes(), args)) {
             if (candidate == null || candidate.isBridge()) candidate = m;
         }
         if (candidate == null) throw new NoSuchMethodException(target.getClass().getName() + "." + name);

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "checked_at": "2026-11-13T11:03:09.642872+00:00",
+  "checked_at": "2026-12-24T22:05:00.609538+00:00",
   "scope": "Exact upstream availability; runtime support requires separate evidence.",
   "sources": {
     "minecraft": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
@@ -2346,12 +2346,12 @@
         "spigot": {
           "available": true,
           "status": "unverified",
-          "revision": "4664",
+          "revision": "4666",
           "minecraft": "26.3",
           "refs": {
             "BuildData": "39e62795554dcf6b62e922bc061705b3dc228f88",
             "Bukkit": "29025a7ed5789807e11158a2263316b13ed50c3b",
-            "CraftBukkit": "e89124d3e8e9585e75ceb7f9a4daba133788e5bd",
+            "CraftBukkit": "ffc5805ed21237ae9a9f55abadf14624270a3d4b",
             "Spigot": "bed90fca391bc35f0dbbcdc7ce5d7bb28e533681"
           },
           "source": "https://hub.spigotmc.org/versions/26.3.json",
@@ -2379,6 +2379,118 @@
           "sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
           "size": 62294556,
           "url": "https://piston-data.mojang.com/v1/objects/33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c/server.jar"
+        }
+      }
+    },
+    {
+      "minecraft": "26.4",
+      "java": 25,
+      "platforms": {
+        "paper": {
+          "available": true,
+          "status": "unverified"
+        },
+        "folia": {
+          "available": false,
+          "reason": "No published upstream for this exact Minecraft release."
+        },
+        "purpur": {
+          "available": true,
+          "status": "unverified"
+        },
+        "fabric": {
+          "available": true,
+          "status": "unverified",
+          "loader": "0.20.1"
+        },
+        "spigot": {
+          "available": false,
+          "reason": "No official exact-version BuildTools target found.",
+          "aliases_rejected": [
+            {
+              "endpoint": "https://hub.spigotmc.org/versions/26.4.json",
+              "actual_minecraft": "26.4.1"
+            }
+          ]
+        },
+        "forge": {
+          "available": true,
+          "status": "unverified",
+          "sdk": "26.4-67.0.8"
+        },
+        "neoforge": {
+          "available": true,
+          "status": "unverified",
+          "sdk": "26.4.0.34-beta",
+          "artifact": "net.neoforged:neoforge"
+        }
+      },
+      "minecraft_metadata": "https://piston-meta.mojang.com/v1/packages/939140a66838424aa7b3e2e2457bdfba2577f29c/26.4.json",
+      "downloads": {
+        "server": {
+          "sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+          "size": 64185881,
+          "url": "https://piston-data.mojang.com/v1/objects/61082a6d523bb729ae1e775a0c3c74bdee576c27/server.jar"
+        }
+      }
+    },
+    {
+      "minecraft": "26.4.1",
+      "java": 25,
+      "platforms": {
+        "paper": {
+          "available": true,
+          "status": "unverified"
+        },
+        "folia": {
+          "available": false,
+          "reason": "No published upstream for this exact Minecraft release."
+        },
+        "purpur": {
+          "available": true,
+          "status": "unverified"
+        },
+        "fabric": {
+          "available": true,
+          "status": "unverified",
+          "loader": "0.20.1"
+        },
+        "spigot": {
+          "available": true,
+          "status": "unverified",
+          "revision": "4680",
+          "minecraft": "26.4.1",
+          "refs": {
+            "BuildData": "adc604b920c24b9412cc357c3b54c1f8dbd80a79",
+            "Bukkit": "c5e0cdf04497d41ff26a6fb403e2d64719079841",
+            "CraftBukkit": "9fdcfe81c89dd7bf91f2d8bd69a95eaae6c919ea",
+            "Spigot": "1e5f11647b8f2905c91f3b409c811704c262254e"
+          },
+          "source": "https://hub.spigotmc.org/versions/26.4.1.json",
+          "builddata": "https://hub.spigotmc.org/stash/scm/spigot/builddata.git#adc604b920c24b9412cc357c3b54c1f8dbd80a79:info.json",
+          "java_class_versions": [
+            69,
+            71
+          ]
+        },
+        "forge": {
+          "available": true,
+          "status": "unverified",
+          "sdk": "26.4.1-68.0.2"
+        },
+        "neoforge": {
+          "available": true,
+          "status": "unverified",
+          "sdk": "26.4.1.5-beta",
+          "artifact": "net.neoforged:neoforge"
+        }
+      },
+      "minecraft_metadata": "https://piston-meta.mojang.com/v1/packages/2e78ccd27d8b41f8450ba452a9d47689ee544578/26.4.1.json",
+      "downloads": {
+        "server": {
+          "sha1": "20079a472e74225dc17f924ae69eb7710b372f58",
+          "size": 64187408,
+          "url": "https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar"
         }
       }
     }
