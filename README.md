@@ -19,7 +19,7 @@ the driver stays mounted.
 
 Select a file for your exact Minecraft version and server platform. Use the Files tab on CurseForge or the assets and compatibility notes in the matching [GitHub release](https://github.com/eyecrasher0/Tandemount/releases).
 
-Tandemount 1.0.2 covers Minecraft 26.3, 26.4, and 26.4.1. Earlier Minecraft releases use the 1.0.1 or 1.0.0 files. For Bedrock players, see [Geyser setup](docs/INSTALL.md#bedrock-edition-through-geyser).
+Tandemount 1.0.2 covers every supported release from Minecraft 1.7.10 to 26.4.1. Forge 1.7.10, 1.8.9, and 1.12.2 stay on 1.0.0, because nothing changed for them. For Bedrock players, see [Geyser setup](docs/INSTALL.md#bedrock-edition-through-geyser).
 
 - **Fabric, Forge or NeoForge.** Put the server mod in `mods/`.
 - **Paper, Spigot, Purpur or Folia.** Put the matching Bukkit plugin in `plugins/`.

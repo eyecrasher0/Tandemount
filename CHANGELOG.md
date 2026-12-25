@@ -3,7 +3,10 @@
 ## 1.0.2
 
 - Add Minecraft 26.4 and 26.4.1 for Fabric, Forge, NeoForge, Paper, and
-  Purpur, plus Spigot for 26.4.1. The 26.3 files get the same fixes.
+  Purpur, plus Spigot for 26.4.1.
+- Bring the fixes below to every earlier supported release. Forge 1.7.10,
+  1.8.9, and 1.12.2 stay on 1.0.0, because nothing changed for them.
+- Add tested Spigot support for 1.16.5 to 1.20.2 and 1.20.4.
 - Mods: keep `/tandemount` available after the vanilla `/reload` command.
 - Mods: with debug logging on, write why a second rider was declined and why
   a shared ride ended.
