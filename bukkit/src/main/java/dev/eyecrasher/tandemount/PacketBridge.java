@@ -36,10 +36,21 @@ final class PacketBridge {
 
     PacketBridge(TandemountPlugin plugin) throws ReflectiveOperationException {
         this.plugin = plugin;
-        driverCarrierRotation = "26.3".equals(plugin.nativeAccess.minecraft) && "Paper".equals(org.bukkit.Bukkit.getName())
-                ? new DriverCarrierRotation() : null;
+        driverCarrierRotation = driverCarrierRotation(plugin);
         bedrockSeats = BedrockSeats.open(plugin);
         if (bedrockSeats != null) plugin.getLogger().info("Geyser rear-seat projection enabled.");
+    }
+
+    private static DriverCarrierRotation driverCarrierRotation(TandemountPlugin plugin) {
+        String[] version = plugin.nativeAccess.minecraft.split("\\.");
+        int major = Integer.parseInt(version[0]), minor = Integer.parseInt(version[1]);
+        if (major < 26 || major == 26 && minor < 3 || !"Paper".equals(org.bukkit.Bukkit.getName())) return null;
+        // This only smooths the driver's own view. Riding works without it.
+        try { return new DriverCarrierRotation(); }
+        catch (ReflectiveOperationException | LinkageError unavailable) {
+            plugin.getLogger().warning("Smooth driver turning is unavailable on this Paper build: " + unavailable);
+            return null;
+        }
     }
 
     void addBedrockSeat(Ride ride) throws ReflectiveOperationException {
@@ -167,10 +178,19 @@ final class PacketBridge {
                     // objects before encoding, including initial tracking packets.
                     if (names.contains("encoder")) Reflect.call(pipeline, "addAfter", "encoder", HANDLER, handler);
                     else if (names.contains("packet_handler")) Reflect.call(pipeline, "addBefore", "packet_handler", HANDLER, handler);
-                    else throw new IllegalStateException("No upstream packet encoder in " + names);
+                    else {
+                        // The connection closed first, or it has no network
+                        // encoder. Only this player goes without a filter.
+                        if (sessions.remove(id, session) && bedrock != null) bedrockSeats.disconnect(bedrock);
+                        plugin.debug("No packet encoder for a joining player; shared riding is unavailable to them", null);
+                        return;
+                    }
                     if (bedrock != null) bedrockSeats.connect(bedrock, Reflect.call(pipeline, "context", HANDLER));
                     session.ready = true;
-                } catch (Throwable e) { plugin.packetFailure(e); }
+                } catch (Throwable e) {
+                    if (sessions.remove(id, session) && bedrock != null) bedrockSeats.disconnect(bedrock);
+                    plugin.installFailure(e);
+                }
             }
         });
     }

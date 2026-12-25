@@ -153,8 +153,8 @@ def audit(root, matrix, manifest, evidence_root, reports=None):
     not_applicable = []
     project = release_project(root)
     expected = release_targets(matrix, project)
-    if len(matrix["targets"]) != 38:
-        errors.append("Expected exactly 38 requested Minecraft versions")
+    if len(matrix["targets"]) != 40:
+        errors.append("Expected exactly 40 requested Minecraft versions")
     if manifest.get("schema") != 1:
         errors.append("Unsupported release manifest schema")
     if manifest.get("license") != "GPL-3.0-only":

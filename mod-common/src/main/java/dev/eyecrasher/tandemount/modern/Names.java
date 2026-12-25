@@ -4,16 +4,16 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Descriptors generated solely from the exact upstream mapping artifacts. */
 public final class Names {
     public static final Properties TABLE = new Properties();
-    private static final Map<String, Method> METHODS = new HashMap<String, Method>();
-    private static final Map<String, Field> FIELDS = new HashMap<String, Field>();
+    private static final Map<String, Method> METHODS = new ConcurrentHashMap<String, Method>();
+    private static final Map<String, Field> FIELDS = new ConcurrentHashMap<String, Field>();
     static {
         try (InputStream stream = Names.class.getResourceAsStream("/tandemount-names.properties")) {
             if (stream == null) throw new IllegalStateException("Missing exact-version names");

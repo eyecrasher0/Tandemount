@@ -32,6 +32,7 @@ public class TandemountPlugin extends JavaPlugin implements Listener, TabComplet
     private final ConcurrentMap<UUID, Ride> riders = new ConcurrentHashMap<UUID, Ride>();
     private final ConcurrentMap<UUID, PlayerInteractEntityEvent> pending = new ConcurrentHashMap<UUID, PlayerInteractEntityEvent>();
     private final AtomicBoolean packetErrorReported = new AtomicBoolean();
+    private final AtomicBoolean installErrorReported = new AtomicBoolean();
     private final Object settingsLock = new Object();
     private YamlConfiguration configuration;
 
@@ -121,7 +122,14 @@ public class TandemountPlugin extends JavaPlugin implements Listener, TabComplet
 
     private void install(Player player) {
         try { packets.install(player); }
-        catch (ReflectiveOperationException e) { packetFailure(e); }
+        catch (ReflectiveOperationException | RuntimeException e) { installFailure(e); }
+    }
+    // A player without a ready filter cannot join or drive a shared ride, so
+    // one failed connection must not stop riding for everyone else.
+    void installFailure(Throwable failure) {
+        if (installErrorReported.compareAndSet(false, true))
+            getLogger().warning("Shared riding is unavailable for a player whose connection could not be prepared: " + failure);
+        debug("Player connection details", failure);
     }
     @EventHandler(priority = EventPriority.MONITOR) public void joined(PlayerJoinEvent event) { install(event.getPlayer()); }
     @EventHandler(priority = EventPriority.MONITOR) public void quit(PlayerQuitEvent event) {

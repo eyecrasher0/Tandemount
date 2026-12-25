@@ -76,11 +76,11 @@ class ModrinthPublishTests(unittest.TestCase):
         self.assertIn(b"\xca\xfe\xba\xbe\x00\x00\x00\x3d", body)
         self.assertTrue(body.endswith(f"--{boundary}--\r\n".encode()))
 
-    def test_platform_availability_resolves_to_206_exact_targets(self):
+    def test_platform_availability_resolves_to_217_exact_targets(self):
         matrix = json.loads((publish_modrinth.ROOT / "platforms.json").read_text())
         targets = release_targets(matrix, self.project)
-        self.assertEqual(len(matrix["targets"]), 38)
-        self.assertEqual(len(targets), 206)
+        self.assertEqual(len(matrix["targets"]), 40)
+        self.assertEqual(len(targets), 217)
 
     def test_geyser_release_targets_apply_the_bukkit_baseline_and_exact_mod_versions(self):
         matrix = json.loads((publish_modrinth.ROOT / "platforms.json").read_text())
@@ -199,12 +199,12 @@ class ModrinthPublishTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not cover the staged artifact"):
                 validate()
 
-            plan["tag"] = "tandemount-1.0.1"
-            archive = directory / "Tandemount-1.0.1-source.zip"
-            archive.write_bytes(git(directory, "archive", "--format=zip", "--prefix=Tandemount-1.0.1/", "HEAD"))
-            plan["source"].update(file=str(archive), sha256=hashlib.sha256(archive.read_bytes()).hexdigest(), version="1.0.1")
+            plan["tag"] = "tandemount-1.0.2"
+            archive = directory / "Tandemount-1.0.2-source.zip"
+            archive.write_bytes(git(directory, "archive", "--format=zip", "--prefix=Tandemount-1.0.2/", "HEAD"))
+            plan["source"].update(file=str(archive), sha256=hashlib.sha256(archive.read_bytes()).hexdigest(), version="1.0.2")
             plan["entries"][0].update(family="fabric", minecraft=["26.3"], platforms=["fabric"],
-                                      id="fabric-26.3", version_number="1.0.1+fabric-mc26.3")
+                                      id="fabric-26.3", version_number="1.0.2+fabric-mc26.3")
             report.update(minecraft="26.3", platform="fabric", artifact_sha256=checksums["sha256"])
             matrix["targets"] += [{"minecraft": "26.3", "platforms": {"fabric": {"available": True}}}]
             store_manifest()

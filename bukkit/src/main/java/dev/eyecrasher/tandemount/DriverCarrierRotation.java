@@ -10,7 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-/** Paper 26.3 native carrier yaw updates for the player driving the horse. */
+/** Native carrier yaw updates on Paper 26.3 and newer for the player driving the horse. */
 final class DriverCarrierRotation {
     private final ConcurrentMap<Integer, Carrier> carriers = new ConcurrentHashMap<Integer, Carrier>();
     private final Class<?> rotation;
@@ -33,9 +33,19 @@ final class DriverCarrierRotation {
                 .getConstructor(int.class, delta, byte.class, byte.class, boolean.class);
         Constructor<?> step = Class.forName(delta.getName() + "$Stepped$DeltaStep")
                 .getConstructor(short.class, short.class, short.class, int.class);
-        Constructor<?> path = Class.forName(delta.getName() + "$Stepped").getConstructor(List.class);
-        stepUp = path.newInstance(Collections.singletonList(step.newInstance((short)0, (short)1, (short)0, 1)));
-        stepDown = path.newInstance(Collections.singletonList(step.newInstance((short)0, (short)-1, (short)0, 1)));
+        Class<?> stepped = Class.forName(delta.getName() + "$Stepped");
+        stepUp = path(stepped, step.newInstance((short)0, (short)1, (short)0, 1));
+        stepDown = path(stepped, step.newInstance((short)0, (short)-1, (short)0, 1));
+    }
+
+    private static Object path(Class<?> stepped, Object step) throws ReflectiveOperationException {
+        List<Object> steps = Collections.singletonList(step);
+        try { return stepped.getConstructor(List.class).newInstance(steps); }
+        catch (NoSuchMethodException since264) {
+            // 26.4 can cancel the interpolation in progress. False keeps the
+            // 26.3 behavior, which finishes the current step first.
+            return stepped.getConstructor(List.class, boolean.class).newInstance(steps, false);
+        }
     }
 
     void track(UUID driver, int entity) { carriers.put(entity, new Carrier(driver)); }

@@ -52,6 +52,7 @@ public final class ModernWireTests {
             if (driver == null || rider == null || observer == null) throw new IllegalStateException("Wire fixture clients are not connected");
             TandemRuntime.stop(server);
             Object level = Names.call("server.overworld", server);
+            if (Names.has("level.force")) Names.call("level.force", level, 0, 0, true);
             Names.call("level.chunk", level, 0, 0); // Isolated fixture preparation only.
             for (Object player : new Object[]{driver, rider, observer}) NativeTests.teleport(player, level, 8.5, 80, 10.5);
             horse = NativeTests.horse(level, 8.5);
@@ -62,8 +63,7 @@ public final class ModernWireTests {
             Names.call("mob.noAi", horse, true);
             initialized = true;
         } else if (action.equals("admin")) {
-            Object dispatcher = Names.call("commands.dispatcher", Names.call("server.commands", server));
-            ((com.mojang.brigadier.CommandDispatcher<Object>)dispatcher).execute("op TmWireObserver", Names.call("server.source", server));
+            NativeTests.dispatch(server, Names.call("server.source", server), "op TmWireObserver");
         } else if (action.equals("move")) {
             Names.call("entity.position", horse, 10.5, 81, 8.5);
             Names.call("entity.rotation", horse, 90F);

@@ -14,7 +14,7 @@ import urllib.request
 from cache_servers import ROOT, UA, checksum, java_for
 from runtime_storage import sdk_hashes
 
-BUILDTOOLS_URL = "https://hub.spigotmc.org/jenkins/job/BuildTools/201/artifact/target/BuildTools.jar"
+BUILDTOOLS_URL = "https://github.com/SpigotMC/BuildTools/releases/download/build/b203/BuildTools.jar"
 
 
 def build(cache, tools, target):
@@ -77,7 +77,7 @@ def main():
     if not 1 <= args.jobs <= 2:
         parser.error("jobs must be 1 or 2")
     args.cache.mkdir(parents=True, exist_ok=True)
-    tools = args.cache / "BuildTools-201.jar"
+    tools = args.cache / "BuildTools-203.jar"
     if not tools.is_file():
         request = urllib.request.Request(BUILDTOOLS_URL, headers={"User-Agent": UA})
         with urllib.request.urlopen(request, timeout=90) as response:

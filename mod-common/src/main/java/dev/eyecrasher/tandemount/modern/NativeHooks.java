@@ -159,6 +159,9 @@ public final class NativeHooks implements IMixinConfigPlugin, Opcodes {
                     } else if (kind.equals("entityTick")) {
                         code.add(new VarInsnNode(ALOAD, 1));
                         code.add(call("entityTick", "(Ljava/lang/Object;)V"));
+                    } else if (kind.equals("commandTree")) {
+                        code.add(new VarInsnNode(ALOAD, 0));
+                        code.add(call("commandTree", "(Ljava/lang/Object;)V"));
                     } else if (kind.equals("tick")) {
                         code.add(new VarInsnNode(ALOAD, 0));
                         code.add(call("tick", "(Ljava/lang/Object;)V"));

@@ -11,8 +11,8 @@ from resolve_platforms import Research, VERSIONS, java_for, neoforge_prefix, sel
 
 class VersionsTest(unittest.TestCase):
     def test_all_requested_versions_are_distinct(self):
-        self.assertEqual(len(VERSIONS), 38)
-        self.assertEqual(len(set(VERSIONS)), 38)
+        self.assertEqual(len(VERSIONS), 40)
+        self.assertEqual(len(set(VERSIONS)), 40)
 
     def test_java_boundaries(self):
         for version, expected in [

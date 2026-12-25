@@ -11,7 +11,8 @@ import java.util.Set;
 public final class TandemRuntime {
     private static final Map<Object, Ride> RIDES = new IdentityHashMap<Object, Ride>();
     private static final Set<Object> SEATS = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
-    private static final Set<Object> SERVERS = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+    // Vanilla /reload replaces the command tree, so remember the registered one.
+    private static Object registeredCommands;
     private static final Set<Object> DIMENSIONS_DIRTY = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
     private static final Map<Object, Object> TRACKERS = new IdentityHashMap<Object, Object>();
     public static final Settings SETTINGS = new Settings();
@@ -26,6 +27,11 @@ public final class TandemRuntime {
         initialized = true;
         try { SETTINGS.load(); log("Loaded for " + Names.TABLE.getProperty("platform") + " " + Names.TABLE.getProperty("minecraft")); }
         catch (Exception exception) { failed = true; log("Configuration rejected; riding disabled. " + exception.getClass().getSimpleName()); }
+    }
+    /** Since 26.4 the command tree is fixed once built, so join it while vanilla fills it. */
+    public static void commandTree(Object dispatcher) {
+        try { AdminCommands.register(dispatcher); }
+        catch (Exception exception) { error("Command registration", exception); }
     }
     public static boolean isSeat(Object entity) { return SEATS.contains(entity); }
 
@@ -94,35 +100,35 @@ public final class TandemRuntime {
         try {
             if (hand != Names.field("InteractionHand.MAIN_HAND", null) || !Names.type("ServerPlayer").isInstance(player)) return original;
             if (horse.getClass() != Names.type("Horse") || Names.call("entity.level", horse) != Names.call("entity.level", player)) return original;
-            if (!(Boolean) Names.call("horse.tamed", horse) || !(Boolean) Names.call("horse.saddled", horse) || (Boolean) Names.call("horse.baby", horse)) return original;
-            if (!(Boolean) Names.call("entity.alive", horse) || !(Boolean) Names.call("entity.alive", player) || Names.call("entity.vehicle", player) != null) return original;
+            if (!(Boolean) Names.call("horse.tamed", horse) || !(Boolean) Names.call("horse.saddled", horse) || (Boolean) Names.call("horse.baby", horse)) return declined(original, "the horse must be an adult, tamed and saddled");
+            if (!(Boolean) Names.call("entity.alive", horse) || !(Boolean) Names.call("entity.alive", player) || Names.call("entity.vehicle", player) != null) return declined(original, "a rider or horse is dead, or the player already rides");
             // A stale slot may be reclaimed synchronously, never on a deferred retry.
             Ride prior = RIDES.get(horse);
             if (prior != null) {
-                if (valid(prior)) return original;
+                if (valid(prior)) return declined(original, "the horse already carries two riders");
                 remove(prior);
             }
             List<?> passengers = (List<?>) Names.call("entity.passengers", horse);
-            if (passengers.size() != 1 || !Names.type("ServerPlayer").isInstance(passengers.get(0))) return original;
-            for (Ride ride : RIDES.values()) if (ride.rider == player || ride.driver == player) return original;
+            if (passengers.size() != 1 || !Names.type("ServerPlayer").isInstance(passengers.get(0))) return declined(original, "the horse needs exactly one player driver");
+            for (Ride ride : RIDES.values()) if (ride.rider == player || ride.driver == player) return declined(original, "the player is in another shared ride");
             Object level = Names.call("entity.level", horse);
-            if (excluded(level)) return original;
-            if (!loaded(level, Names.call("entity.blockPosition", horse))) return original;
+            if (excluded(level)) return declined(original, "this dimension is excluded");
+            if (!loaded(level, Names.call("entity.blockPosition", horse))) return declined(original, "the horse is in an unloaded chunk");
             if (!NativeAttachment.available()) {
                 debug("Exact seat capability unavailable");
                 return original;
             }
-            if (!destinationLoaded(horse, level)) return original;
+            if (!destinationLoaded(horse, level)) return declined(original, "the seat position is in an unloaded chunk");
             NativeAttachment attachment = new NativeAttachment(horse, player, level);
             Ride ride = new Ride(horse, passengers.get(0), player, attachment, level);
             for (Object helper : attachment.helpers) SEATS.add(helper);
             RIDES.put(horse, ride); // Only this ride's registered anchor receives capacity.
             try {
-                if (!destinationLoaded(ride)) { remove(ride); return original; }
+                if (!destinationLoaded(ride)) { remove(ride); return declined(original, "the seat position is in an unloaded chunk"); }
                 if (bedrockSeats != null) try { bedrockSeats.add(ride); }
                 catch (Exception failure) { error("Geyser rear-seat registration", failure); }
                 attachment.mount(level);
-                if (!valid(ride)) { remove(ride); return original; }
+                if (!valid(ride)) { remove(ride); return declined(original, "the new ride failed validation"); }
                 debug("Ride opened");
                 return Names.field("InteractionResult.SUCCESS", null);
             } catch (Exception exception) {
@@ -131,23 +137,31 @@ public final class TandemRuntime {
             }
         } catch (Exception exception) { error("Mount rejected", exception); return original; }
     }
+    private static Object declined(Object original, String reason) {
+        trace("Second rider declined: " + reason);
+        return original;
+    }
     private static double number(String method, Object entity) throws Exception { return ((Number) Names.call(method, entity)).doubleValue(); }
     private static boolean loaded(Object level, Object position) throws Exception {
         return !Names.has("level.loaded") || Boolean.TRUE.equals(Names.call("level.loaded", level, position));
     }
     private static boolean valid(Ride ride) throws Exception {
-        if (!SETTINGS.enabled || excluded(ride.level)) return false;
+        if (!SETTINGS.enabled || excluded(ride.level)) return ended("shared riding is disabled here");
         for (Object entity : new Object[] {ride.horse, ride.driver, ride.rider, ride.seat}) {
-            if (!(Boolean) Names.call("entity.alive", entity)) return false;
-            if (Names.has("entity.removed") && (Boolean) Names.call("entity.removed", entity)) return false;
-            if (Names.call("entity.level", entity) != ride.level) return false;
+            if (!(Boolean) Names.call("entity.alive", entity)) return ended("the horse, a rider or the seat is dead");
+            if (Names.has("entity.removed") && (Boolean) Names.call("entity.removed", entity)) return ended("the horse, a rider or the seat was removed");
+            if (Names.call("entity.level", entity) != ride.level) return ended("a rider or the horse changed dimension");
         }
-        if (Names.has("player.disconnect") && ((Boolean) Names.call("player.disconnect", ride.driver) || (Boolean) Names.call("player.disconnect", ride.rider))) return false;
-        if (Names.call("entity.vehicle", ride.driver) != ride.horse || Names.call("entity.vehicle", ride.rider) != ride.seat) return false;
-        if (!((List<?>) Names.call("entity.passengers", ride.horse)).contains(ride.driver)) return false;
-        if (!((List<?>) Names.call("entity.passengers", ride.seat)).contains(ride.rider)) return false;
-        if (!loaded(ride.level, Names.call("entity.blockPosition", ride.horse))) return false;
-        return ride.attachment.valid();
+        if (Names.has("player.disconnect") && ((Boolean) Names.call("player.disconnect", ride.driver) || (Boolean) Names.call("player.disconnect", ride.rider))) return ended("a rider disconnected");
+        if (Names.call("entity.vehicle", ride.driver) != ride.horse || Names.call("entity.vehicle", ride.rider) != ride.seat) return ended("a rider dismounted");
+        if (!((List<?>) Names.call("entity.passengers", ride.horse)).contains(ride.driver)) return ended("the driver dismounted");
+        if (!((List<?>) Names.call("entity.passengers", ride.seat)).contains(ride.rider)) return ended("the second rider dismounted");
+        if (!loaded(ride.level, Names.call("entity.blockPosition", ride.horse))) return ended("the horse is in an unloaded chunk");
+        return ride.attachment.valid() || ended("the seat attachment changed");
+    }
+    private static boolean ended(String reason) {
+        trace("Shared ride ends: " + reason);
+        return false;
     }
     private static boolean destinationLoaded(Ride ride) throws Exception {
         return destinationLoaded(ride.horse, ride.level);
@@ -186,7 +200,7 @@ public final class TandemRuntime {
                 .newInstance((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
     }
     private static boolean update(Ride ride) throws Exception {
-        if (!destinationLoaded(ride)) return false;
+        if (!destinationLoaded(ride)) return ended("the seat position is in an unloaded chunk");
         ride.attachment.update(false);
         if (bedrockSeats != null) try { bedrockSeats.move(ride, TRACKERS.get(ride.seat)); }
         catch (Exception failure) { error("Geyser rear-seat position", failure); }
@@ -218,10 +232,13 @@ public final class TandemRuntime {
         initialize();
         ticks++;
         if (bedrockSeats != null && ticks % 20 == 0) bedrockSeats.cleanup();
-        if (SERVERS.add(server)) {
-            try { AdminCommands.register(server); }
-            catch (Exception exception) { error("Command registration", exception); }
-        }
+        if (Names.has("commands.dispatcher")) try {
+            Object commands = Names.call("server.commands", server);
+            if (commands != registeredCommands) {
+                registeredCommands = commands;
+                AdminCommands.register(Names.call("commands.dispatcher", commands));
+            }
+        } catch (Exception exception) { error("Command registration", exception); }
         for (Ride ride : new ArrayList<Ride>(RIDES.values())) {
             try { if (!valid(ride)) remove(ride); }
             catch (Exception exception) { remove(ride); error("Ride lifecycle", exception); }
@@ -238,7 +255,7 @@ public final class TandemRuntime {
     }
     public static void stop(Object server) {
         for (Ride ride : new ArrayList<Ride>(RIDES.values())) remove(ride);
-        SERVERS.remove(server);
+        registeredCommands = null;
         checkedGeyser = false;
         GeyserModSeats adapter = bedrockSeats;
         if (adapter != null) adapter.afterWrites(() -> {
@@ -309,6 +326,7 @@ public final class TandemRuntime {
     }
     public static void log(String message) { System.out.println("[Tandemount] " + message); }
     private static void debug(String message) { if (SETTINGS.debug) log(message); }
+    private static void trace(String message) { if (SETTINGS.debug || Boolean.getBoolean("tandemount.selftest")) log(message); }
     static void error(String action, Exception exception) {
         // Do not log entity names, identifiers, positions, chat, credentials or authentication data.
         log(action + ": " + exception.getClass().getSimpleName());

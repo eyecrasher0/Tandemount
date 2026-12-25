@@ -129,7 +129,9 @@ public final class AttachmentClientProbe {
    Object e=call(owner,"getEntity",LEVEL,p,world);
    if(e!=null){
     Object angle=any(owner,p,"getYHeadRot");float degrees=((Number)angle).floatValue()*(angle instanceof Byte?360F/256F:1);
-    call(ENTITY,"lerpHeadTo","float,int",e,degrees,RECEIVED_ROTATION_TICKS);
+    // 26.4 interpolates head rotation over a fixed native duration.
+    if(has(ENTITY,"lerpHeadTo","float"))call(ENTITY,"lerpHeadTo","float",e,degrees);
+    else call(ENTITY,"lerpHeadTo","float,int",e,degrees,RECEIVED_ROTATION_TICKS);
    }
   }else if(kind.equals("ClientboundMoveEntityPacket$Rot")){
    String base=PACKETS+"ClientboundMoveEntityPacket";Object e=call(base,"getEntity",LEVEL,p,world);

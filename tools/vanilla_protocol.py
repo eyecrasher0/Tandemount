@@ -146,6 +146,7 @@ class VanillaClient:
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
         self.sock.settimeout(timeout)
         self.threshold = None
+        self.announced_threshold = None
         self.stage = "login"
         self.joined = threading.Event()
         self.stopped = threading.Event()
@@ -194,7 +195,13 @@ class VanillaClient:
                     if identifier == 0:
                         raise RuntimeError("Vanilla login was rejected: " + body[:256].hex())
                     if identifier == 3:
-                        self.threshold, _ = read_varint(body)
+                        announced, _ = read_varint(body)
+                        # Since 26.4 this packet only announces the threshold;
+                        # an options flag enables it with the login handshake.
+                        if self.packet("login", "clientbound", "setup_compression") is None:
+                            self.threshold = announced
+                        else:
+                            self.announced_threshold = announced
                     elif identifier == 4:
                         transaction, _ = read_varint(body)
                         # A real vanilla client reports an unsupported loader
@@ -210,6 +217,8 @@ class VanillaClient:
                             self.stage = "game"
                         else:
                             self.send(acknowledge)
+                            if self.announced_threshold is not None and body[-1] & 2:
+                                self.threshold = self.announced_threshold
                             self.stage = "configuration"
                 elif self.stage == "configuration":
                     self.configure(identifier, body)
